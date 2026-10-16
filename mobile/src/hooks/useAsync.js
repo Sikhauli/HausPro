@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 /**
- * Runs an async fn on mount + exposes refresh.
- * Ignores stale responses if the caller unmounts.
+ * Runs an async function on mount and exposes stable refresh/reload actions.
+ * Only the newest request may update state, preventing stale responses from
+ * overwriting fresher data when a screen is refreshed repeatedly.
  */
 export function useAsync(fn, deps = []) {
   const [data, setData] = useState(null);
@@ -10,48 +11,57 @@ export function useAsync(fn, deps = []) {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
   const alive = useRef(true);
+  const requestSequence = useRef(0);
 
   useEffect(() => {
     alive.current = true;
     return () => {
       alive.current = false;
+      requestSequence.current += 1;
     };
   }, []);
 
   const run = useCallback(
-    async (mode) => {
-      if (mode === 'refresh') setRefreshing(true);
-      else setLoading(true);
+    async (mode = 'load') => {
+      const requestId = ++requestSequence.current;
+
+      if (mode === 'refresh') {
+        setRefreshing(true);
+      } else {
+        setLoading(true);
+        setRefreshing(false);
+      }
       setError('');
+
       try {
         const result = await fn();
-        if (alive.current) setData(result);
+        if (alive.current && requestId === requestSequence.current) {
+          setData(result);
+        }
+        return result;
       } catch (e) {
-        if (alive.current) {
+        if (alive.current && requestId === requestSequence.current) {
           setError(e?.userMessage || e?.message || 'Something went wrong.');
         }
+        return null;
       } finally {
-        if (alive.current) {
+        if (alive.current && requestId === requestSequence.current) {
           setLoading(false);
           setRefreshing(false);
         }
       }
     },
+    // Callers intentionally provide dependencies for the async function.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     deps
   );
 
   useEffect(() => {
-    run('load');
+    void run('load');
   }, [run]);
 
-  return {
-    data,
-    loading,
-    refreshing,
-    error,
-    refresh: () => run('refresh'),
-    reload: () => run('load'),
-    setData,
-  };
+  const refresh = useCallback(() => run('refresh'), [run]);
+  const reload = useCallback(() => run('load'), [run]);
+
+  return { data, loading, refreshing, error, refresh, reload, setData };
 }
