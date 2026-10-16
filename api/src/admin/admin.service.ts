@@ -1,0 +1,239 @@
+import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { PrismaService } from '../prisma/prisma.service';
+import { Role, VerificationStatus } from '@prisma/client';
+import { UploadsService } from '../uploads/uploads.service';
+
+@Injectable()
+export class AdminService {
+  constructor(private readonly prisma: PrismaService, private readonly uploads: UploadsService) {}
+
+  private async ensure(id: string) {
+    const u = await this.prisma.user.findUnique({ where: { id }, select: { role: true } });
+    if (u?.role !== Role.ADMIN) throw new ForbiddenException('Admin access required');
+  }
+
+  async dashboard(id: string) {
+    await this.ensure(id);
+    const [users, pros, clients, openJobs, pending, funded, disputes] = await Promise.all([
+      this.prisma.user.count(),
+      this.prisma.user.count({ where: { role: Role.PRO } }),
+      this.prisma.user.count({ where: { role: Role.CLIENT } }),
+      this.prisma.job.count({ where: { status: 'OPEN' } }),
+      this.prisma.verification.count({ where: { status: 'PENDING_REVIEW' } }),
+      this.prisma.escrowTransaction.count({ where: { status: 'LOCKED' } }),
+      this.prisma.dispute.count({ where: { status: 'OPEN' } }),
+    ]);
+    return { users, pros, clients, openJobs, pendingVerifications: pending, fundedEscrows: funded, openDisputes: disputes };
+  }
+
+  async users(id: string) {
+    await this.ensure(id);
+    return this.prisma.user.findMany({
+      select: {
+        id: true, email: true, username: true, role: true, createdAt: true,
+        profile: { select: { fullName: true, verificationStatus: true } },
+      },
+      orderBy: { createdAt: 'desc' },
+      take: 200,
+    });
+  }
+
+  async jobs(id: string) {
+    await this.ensure(id);
+    return this.prisma.job.findMany({
+      include: {
+        client: { select: { id: true, email: true, username: true } },
+        quotes: true,
+        escrow: true,
+      },
+      orderBy: { createdAt: 'desc' },
+      take: 200,
+    });
+  }
+
+  async verifications(id: string) {
+    await this.ensure(id);
+    const items = await this.prisma.verification.findMany({
+      include: { user: { select: { id: true, email: true, username: true, profile: true } }, assets: true },
+      orderBy: [{ status: 'asc' }, { submittedAt: 'asc' }], take: 200,
+    });
+    return Promise.all(items.map(async (item) => ({
+      ...item,
+      idAssetUrl: item.idAssetUrl ? await this.uploads.signedUrl(item.idAssetUrl) : null,
+      selfieAssetUrl: item.selfieAssetUrl ? await this.uploads.signedUrl(item.selfieAssetUrl) : null,
+      assets: await Promise.all(item.assets.map(async (asset) => ({ ...asset, url: await this.uploads.signedUrl(asset.url) }))),
+    })));
+  }
+
+  async reconciliation(id: string) {
+    await this.ensure(id);
+    const tenMinutesAgo = new Date(Date.now() - 10 * 60_000);
+    const [payouts, refunds, pendingPayments, unmatchedProviderEvents, ledgerGroups, unbalancedJournalsRaw] = await Promise.all([
+      this.prisma.payoutTransfer.findMany({ where: { status: { in: ['NEEDS_REVIEW', 'FAILED', 'BLOCKED_CONFIG', 'PAUSED', 'SETTLED_REVIEW', 'REVERSED'] } }, select: { id: true, escrowId: true, jobId: true, proId: true, providerReference: true, amountCents: true, currency: true, status: true, failureReason: true, updatedAt: true }, orderBy: { updatedAt: 'asc' }, take: 100 }),
+      this.prisma.refundTransfer.findMany({ where: { status: { in: ['NEEDS_REVIEW', 'FAILED', 'PAUSED'] } }, select: { id: true, disputeId: true, escrowId: true, jobId: true, providerReference: true, amountCents: true, currency: true, status: true, failureReason: true, updatedAt: true }, orderBy: { updatedAt: 'asc' }, take: 100 }),
+      this.prisma.paymentIntent.findMany({ where: { provider: 'stitch', status: 'PROCESSING', updatedAt: { lt: tenMinutesAgo } }, select: { id: true, jobId: true, providerReference: true, amountCents: true, currency: true, status: true, updatedAt: true }, orderBy: { updatedAt: 'asc' }, take: 100 }),
+      this.prisma.providerWebhookEvent.findMany({ where: { provider: 'stitch', status: 'IGNORED', eventType: { in: ['refund', 'disbursement'] } }, select: { id: true, eventId: true, eventType: true, status: true, payloadHash: true, createdAt: true, updatedAt: true }, orderBy: { createdAt: 'desc' }, take: 100 }),
+      this.prisma.ledgerEntry.groupBy({ by: ['currency', 'direction'], _sum: { amountCents: true } }),
+      this.prisma.$queryRaw<Array<{ journalId: string; currency: string; debits: bigint; credits: bigint }>>`
+        SELECT "journalId", "currency",
+          COALESCE(SUM(CASE WHEN "direction" = 'DEBIT' THEN "amountCents" ELSE 0 END), 0)::bigint AS "debits",
+          COALESCE(SUM(CASE WHEN "direction" = 'CREDIT' THEN "amountCents" ELSE 0 END), 0)::bigint AS "credits"
+        FROM "LedgerEntry"
+        GROUP BY "journalId", "currency"
+        HAVING SUM(CASE WHEN "direction" = 'DEBIT' THEN "amountCents" ELSE -"amountCents" END) <> 0
+        ORDER BY MIN("createdAt") ASC
+        LIMIT 100
+      `,
+    ]);
+    const ledgerReconciliation: Record<string, { debits: number; credits: number; balanced: boolean }> = {};
+    for (const group of ledgerGroups) {
+      const bucket = ledgerReconciliation[group.currency] || (ledgerReconciliation[group.currency] = { debits: 0, credits: 0, balanced: false });
+      if (group.direction === 'DEBIT') bucket.debits = group._sum.amountCents || 0;
+      if (group.direction === 'CREDIT') bucket.credits = group._sum.amountCents || 0;
+    }
+    for (const bucket of Object.values(ledgerReconciliation)) bucket.balanced = bucket.debits === bucket.credits;
+    const unbalancedJournals = unbalancedJournalsRaw.map((journal) => ({ ...journal, debits: Number(journal.debits), credits: Number(journal.credits), differenceCents: Number(journal.debits - journal.credits) }));
+    return { generatedAt: new Date().toISOString(), counts: { payoutsNeedingReview: payouts.length, refundsNeedingReview: refunds.length, stalePayments: pendingPayments.length, unbalancedJournals: unbalancedJournals.length }, payouts, refunds, pendingPayments, unmatchedProviderEvents, ledgerReconciliation, unbalancedJournals };
+  }
+
+  async reports(id: string) {
+    await this.ensure(id);
+    return this.prisma.dispute.findMany({
+      include: {
+        job: true,
+        openedBy: { select: { id: true, email: true, username: true } },
+        resolvedBy: { select: { id: true, email: true, username: true } },
+      },
+      orderBy: { createdAt: 'desc' },
+      take: 200,
+    });
+  }
+
+
+  async ledger(actorId: string, jobId?: string, page = 0, pageSize = 50) {
+    await this.ensure(actorId);
+    const where = jobId ? { jobId } : {};
+    const [items, total] = await Promise.all([
+      this.prisma.ledgerEntry.findMany({
+        where, orderBy: { createdAt: 'desc' }, skip: page * pageSize, take: pageSize,
+      }),
+      this.prisma.ledgerEntry.count({ where }),
+    ]);
+    // Global reconciliation is precomputed on a schedule. A job-filtered query remains live.
+    const snapshot = jobId ? null : await this.prisma.ledgerReconciliationSnapshot.findUnique({ where: { id: 'global' } });
+    let byCurrency: Record<string, { debits: number; credits: number; balanced: boolean }> = {};
+    let unbalancedJournals: Array<{ journalId: string; currency: string; debits: number; credits: number; differenceCents: number }> = [];
+    if (snapshot) {
+      byCurrency = snapshot.byCurrency as unknown as typeof byCurrency;
+      unbalancedJournals = snapshot.unbalancedJournals as unknown as typeof unbalancedJournals;
+    } else {
+      const [groups, journalGroups] = await Promise.all([
+        this.prisma.ledgerEntry.groupBy({ by: ['currency', 'direction'], where, _sum: { amountCents: true } }),
+        this.prisma.ledgerEntry.groupBy({ by: ['journalId', 'currency', 'direction'], where, _sum: { amountCents: true } }),
+      ]);
+      for (const group of groups) {
+        const bucket = byCurrency[group.currency] ??= { debits: 0, credits: 0, balanced: true };
+        const amount = group._sum.amountCents ?? 0;
+        if (group.direction === 'DEBIT') bucket.debits = amount; else bucket.credits = amount;
+      }
+      for (const bucket of Object.values(byCurrency)) bucket.balanced = bucket.debits === bucket.credits;
+      const journals = new Map<string, { journalId: string; currency: string; debits: number; credits: number }>();
+      for (const group of journalGroups) {
+        const key = `${group.journalId}:${group.currency}`;
+        const journal = journals.get(key) || { journalId: group.journalId, currency: group.currency, debits: 0, credits: 0 };
+        if (group.direction === 'DEBIT') journal.debits = group._sum.amountCents || 0; else journal.credits = group._sum.amountCents || 0;
+        journals.set(key, journal);
+      }
+      unbalancedJournals = [...journals.values()].filter((j) => j.debits !== j.credits).map((j) => ({ ...j, differenceCents: j.debits - j.credits }));
+    }
+    return { items, page, pageSize, total, hasNextPage: (page + 1) * pageSize < total, reconciliation: byCurrency, unbalancedJournals, reconciliationUpdatedAt: snapshot?.updatedAt ?? null };
+  }
+
+  async reviewVerification(actorId: string, id: string, status: VerificationStatus, reason?: string) {
+    await this.ensure(actorId);
+    const verification = await this.prisma.verification.findUnique({ where: { id } });
+    if (!verification) throw new NotFoundException('Verification not found');
+
+    // ✅ FIXED LINE
+    if (status !== VerificationStatus.VERIFIED && status !== VerificationStatus.REJECTED)
+      throw new BadRequestException('Review status must be VERIFIED or REJECTED');
+
+    return this.prisma.$transaction(async tx => {
+      const v = await tx.verification.update({
+        where: { id },
+        data: { status, reviewReason: reason || null, reviewedAt: new Date() },
+      });
+      await tx.profile.update({
+        where: { userId: verification.userId },
+        data: { verificationStatus: status },
+      });
+      const title = status === VerificationStatus.VERIFIED ? 'Verification approved' : 'Verification requires attention';
+      const body = reason || (status === VerificationStatus.VERIFIED
+        ? 'Your professional verification is approved.'
+        : 'Your verification was rejected. Please review the feedback and resubmit.');
+      const notification = await tx.notification.create({
+        data: { userId: verification.userId, type: 'VERIFICATION_REVIEW', title, body, data: { verificationId: id, status } },
+      });
+      const [user, preferences, devices, verificationRecord] = await Promise.all([
+        tx.user.findUnique({ where: { id: verification.userId }, select: { email: true, phone: true } }),
+        tx.notificationPreference.findUnique({ where: { userId: verification.userId } }),
+        tx.pushDeviceToken.findMany({ where: { userId: verification.userId }, select: { token: true } }),
+        tx.verification.findUnique({ where: { userId: verification.userId }, select: { phoneVerified: true } }),
+      ]);
+      const outbox: any[] = [];
+      if (preferences?.pushEnabled !== false) for (const device of devices) outbox.push({
+        userId: verification.userId, channel: 'PUSH', destination: device.token, template: 'notification',
+        payload: { title, body, data: { notificationId: notification.id, type: notification.type } },
+      });
+      if (preferences?.emailEnabled !== false && user?.email) outbox.push({
+        userId: verification.userId, channel: 'EMAIL', destination: user.email, template: 'notification',
+        payload: { subject: title, html: `<p>${body.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')}</p>`, text: body },
+      });
+      if (preferences?.smsEnabled && verificationRecord?.phoneVerified && user?.phone) outbox.push({
+        userId: verification.userId, channel: 'SMS', destination: user.phone, template: 'notification', payload: { message: `${title}: ${body}` },
+      });
+      if (outbox.length) await tx.notificationOutbox.createMany({ data: outbox });
+      return v;
+    });
+  }
+
+  async markDisputeUnderReview(actorId: string, id: string, note: string) {
+    await this.ensure(actorId);
+    const dispute = await this.prisma.dispute.findUnique({ where: { id } });
+    if (!dispute) throw new NotFoundException('Dispute not found');
+    if (dispute.status !== 'OPEN') throw new BadRequestException('Only open disputes can be moved into review');
+    return this.prisma.$transaction(async tx => {
+      const changed = await tx.dispute.updateMany({
+        where: { id, status: 'OPEN' },
+        data: { status: 'UNDER_REVIEW', reviewNote: note.trim() },
+      });
+      if (changed.count !== 1) throw new BadRequestException('Dispute status changed; refresh before reviewing');
+      await tx.auditEvent.create({ data: {
+        userId: actorId,
+        action: 'DISPUTE_MARKED_UNDER_REVIEW',
+        resourceType: 'Dispute',
+        resourceId: id,
+        metadata: { note: note.trim() },
+      } });
+      return tx.dispute.findUnique({ where: { id }, include: { job: true } });
+    });
+  }
+
+  async setUserRole(actorId: string, targetId: string, role: Role) {
+    await this.ensure(actorId);
+    if (targetId === actorId && role !== Role.ADMIN)
+      throw new BadRequestException('Admin cannot remove their own admin role');
+    const target = await this.prisma.user.findUnique({ where: { id: targetId }, select: { id: true, role: true } });
+    if (!target) throw new NotFoundException('User not found');
+    return this.prisma.$transaction(async (tx) => {
+      const user = await tx.user.update({
+        where: { id: targetId }, data: { role },
+        select: { id: true, email: true, username: true, role: true, createdAt: true, profile: { select: { fullName: true, verificationStatus: true } } },
+      });
+      await tx.auditEvent.create({
+        data: { userId: actorId, action: 'USER_ROLE_CHANGED', resourceType: 'User', resourceId: targetId, metadata: { previousRole: target.role, newRole: role } },
+      });
+      return user;
+    });
+  }
+}

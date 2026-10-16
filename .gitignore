@@ -1,0 +1,138 @@
+node_modules
+.expo
+.env
+.env.*
+!.env.example
+*.log
+
+# Dependencies
+node_modules/
+.pnpm-store/
+.yarn/
+
+# Environment variables
+.env
+.env.*
+!.env.example
+
+# Logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
+
+# Build output
+dist/
+build/
+.next/
+out/
+
+# NestJS
+coverage/
+.nest/
+
+# React / Vite
+.vite/
+.cache/
+
+# React Native
+.expo/
+.expo-shared/
+.metro/
+npm-debug.*
+yarn-debug.*
+yarn-error.*
+
+# Android
+android/.gradle/
+android/local.properties
+android/**/build/
+android/.idea/
+android/captures/
+android/.cxx/
+
+# iOS
+ios/Pods/
+ios/build/
+ios/DerivedData/
+ios/*.xcworkspace/xcuserdata/
+ios/**/*.xcuserstate
+
+# React Native / Expo
+*.jks
+*.p8
+*.p12
+*.key
+*.mobileprovision
+
+# IDEs
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Testing
+coverage/
+.nyc_output/
+
+# Temporary files
+tmp/
+temp/
+*.tmp
+
+# Dependencies
+node_modules/
+
+# Environment
+.env
+.env.*
+!.env.example
+
+# NestJS / Node
+dist/
+coverage/
+
+# Frontend
+build/
+.vite/
+.next/
+out/
+
+# React Native / Expo
+.expo/
+.expo-shared/
+
+# Android
+.gradle/
+**/build/
+local.properties
+.cxx/
+
+# iOS
+Pods/
+DerivedData/
+
+# IDE
+.vscode/
+.idea/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
+
+# Uploaded identity documents and job proof media (never commit user files)
+/api/storage/
+
+# local uploads (dev only)
+api/storage/*
+!api/storage/.gitkeep

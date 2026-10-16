@@ -1,0 +1,15 @@
+import type { ReactNode } from 'react';
+import type { StyleProp, TextStyle, ViewStyle } from 'react-native';
+export type ButtonProps={children?:ReactNode;onPress:()=>void;variant?:string;size?:string;loading?:boolean;disabled?:boolean;icon?:ReactNode;style?:StyleProp<ViewStyle>};
+export declare function Button(props:ButtonProps):ReactNode;
+export declare function Field(props:any):ReactNode;
+export declare function AuthShell(props:any):ReactNode;
+export declare function OtpInput(props:any):ReactNode;
+export declare function RoleCard(props:any):ReactNode;
+export declare function StatusPill(props:any):ReactNode;
+export declare function Stepper(props:any):ReactNode;
+export declare function Screen(props:{children?:ReactNode;scroll?:boolean;padded?:boolean;style?:StyleProp<ViewStyle>;contentStyle?:StyleProp<ViewStyle>}):ReactNode;
+export declare function TextLabel(props:{children?:ReactNode;variant?:string;color?:string;muted?:boolean;style?:StyleProp<TextStyle>;[key:string]:any}):ReactNode;
+export declare function Card(props:{children?:ReactNode;style?:StyleProp<ViewStyle>;elevated?:boolean;[key:string]:any}):ReactNode;
+export declare function Badge(props:{children?:ReactNode;tone?:string}):ReactNode;
+export declare function Divider(props:any):ReactNode;

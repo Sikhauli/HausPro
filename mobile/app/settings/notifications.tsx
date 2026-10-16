@@ -1,0 +1,15 @@
+import React from 'react';
+import { ActivityIndicator, Alert, ScrollView, Switch, Text, View } from 'react-native';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import AppHeader from '../../src/components/AppHeader';
+import { useAppTheme } from '../../src/theme/ThemeProvider';
+import { typedApi } from '../../src/core/api/client';
+import { queryKeys } from '../../src/core/api/queryKeys';
+
+export default function NotificationPreferencesScreen(){
+ const {colors:C,radius}=useAppTheme();const qc=useQueryClient();const q=useQuery({queryKey:queryKeys.notificationPreferences,queryFn:typedApi.preferences.notifications});
+ const m=useMutation({mutationFn:typedApi.preferences.updateNotifications,onMutate:async patch=>{await qc.cancelQueries({queryKey:queryKeys.notificationPreferences});const prev=qc.getQueryData(queryKeys.notificationPreferences);qc.setQueryData(queryKeys.notificationPreferences,(old:any)=>({...old,...patch}));return {prev}},onError:(e:any,_p,_c)=>{if(_c?.prev)qc.setQueryData(queryKeys.notificationPreferences,_c.prev);Alert.alert('Preference not saved',e?.message||'Try again.')},onSettled:()=>qc.invalidateQueries({queryKey:queryKeys.notificationPreferences})});
+ const prefs=q.data;
+ const rows=[{key:'pushEnabled',title:'Push notifications',detail:'Job updates, messages and important account alerts'},{key:'emailEnabled',title:'Email updates',detail:'Receipts, account notices and support replies'},{key:'smsEnabled',title:'SMS notifications',detail:'Time-sensitive messages sent to your verified phone'}] as const;
+ return <View style={{flex:1,backgroundColor:C.bg}}><AppHeader title="Notification preferences" subtitle="COMMUNICATION" showBack/><ScrollView contentContainerStyle={{padding:16,paddingBottom:32}}>{q.isLoading?<ActivityIndicator color={C.primary} style={{marginTop:40}}/>:q.isError?<Text style={{color:C.muted}}>Could not load preferences. Pull down or reopen this screen to retry.</Text>:<><View style={{padding:14,borderWidth:1,borderColor:C.border,borderRadius:radius.lg,backgroundColor:C.surface,marginBottom:16}}><Text style={{color:C.text,fontWeight:'800',fontSize:15}}>Choose how Haus contacts you</Text><Text style={{color:C.muted,fontSize:12,lineHeight:18,marginTop:5}}>Security, payment and legal notices may still be sent when required to operate your account.</Text></View>{rows.map((row,i)=><View key={row.key} style={{padding:15,borderWidth:1,borderColor:C.border,borderRadius:radius.md,backgroundColor:C.surface,marginBottom:10,flexDirection:'row',alignItems:'center',gap:12}}><View style={{flex:1}}><Text style={{color:C.text,fontWeight:'800',fontSize:14}}>{row.title}</Text><Text style={{color:C.muted,fontSize:12,lineHeight:17,marginTop:4}}>{row.detail}</Text></View><Switch value={Boolean(prefs?.[row.key])} disabled={m.isPending} onValueChange={value=>m.mutate({[row.key]:value})} trackColor={{false:C.border,true:C.primary}}/></View>)}{m.isPending&&<Text style={{color:C.muted,fontSize:11}}>Saving preferences…</Text>}</>}</ScrollView></View>
+}

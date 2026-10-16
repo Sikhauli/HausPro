@@ -1,0 +1,205 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role { CLIENT PRO ADMIN }
+enum VerificationStatus { UNVERIFIED PENDING_REVIEW VERIFIED REJECTED }
+enum JobStatus { OPEN QUOTING ACCEPTED IN_PROGRESS AWAITING_CONFIRMATION COMPLETED DISPUTED CANCELLED }
+enum QuoteStatus { SUBMITTED ACCEPTED REJECTED WITHDRAWN }
+enum PaymentStatus { CREATED PROCESSING PAID FAILED CANCELLED REFUNDED }
+enum EscrowStatus { AWAITING_PAYMENT LOCKED PROOF_SUBMITTED CONFIRMED RELEASED DISPUTED REFUNDED }
+enum DisputeStatus { OPEN UNDER_REVIEW RESOLVED_CLOSED RESOLVED_RELEASE RESOLVED_REFUND }
+enum VerificationAssetKind { ID SELFIE OTHER }
+
+model User {
+  id String @id @default(uuid())
+  email String @unique
+  phone String? @unique
+  username String? @unique
+  passwordHash String
+  role Role @default(CLIENT)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  profile Profile?
+  verification Verification?
+  jobs Job[] @relation("ClientJobs")
+  quotes Quote[] @relation("ProQuotes")
+  bankAccount BankAccount?
+  activities Activity[]
+  escrowAsPro EscrowTransaction[] @relation("ProEscrow")
+  disputes Dispute[] @relation("OpenedDisputes")
+}
+
+model Profile {
+  userId String @id
+  fullName String?
+  avatarUrl String?
+  verificationStatus VerificationStatus @default(UNVERIFIED)
+  skills String[] @default([])
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  user User @relation(fields:[userId], references:[id], onDelete:Cascade)
+}
+
+model Verification {
+  id String @id @default(uuid())
+  userId String @unique
+  status VerificationStatus @default(PENDING_REVIEW)
+  phoneVerified Boolean @default(false)
+  idAssetUrl String?
+  selfieAssetUrl String?
+  submittedAt DateTime?
+  reviewedAt DateTime?
+  reviewReason String?
+  user User @relation(fields:[userId], references:[id], onDelete:Cascade)
+  assets VerificationAsset[]
+}
+
+model VerificationAsset {
+  id String @id @default(uuid())
+  verificationId String
+  kind VerificationAssetKind
+  url String
+  createdAt DateTime @default(now())
+  verification Verification @relation(fields:[verificationId], references:[id], onDelete:Cascade)
+}
+
+model Job {
+  id String @id @default(uuid())
+  clientId String
+  title String
+  description String
+  location String?
+  amountCents Int?
+  currency String @default("ZAR")
+  status JobStatus @default(OPEN)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  client User @relation("ClientJobs", fields:[clientId], references:[id])
+  quotes Quote[]
+  paymentIntent PaymentIntent?
+  escrow EscrowTransaction?
+  disputes Dispute[]
+  activities Activity[]
+  @@index([clientId,status])
+  @@index([status,createdAt])
+}
+
+model Quote {
+  id String @id @default(uuid())
+  jobId String
+  proId String
+  amountCents Int
+  currency String @default("ZAR")
+  message String?
+  status QuoteStatus @default(SUBMITTED)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  job Job @relation(fields:[jobId], references:[id], onDelete:Cascade)
+  pro User @relation("ProQuotes", fields:[proId], references:[id])
+  @@unique([jobId,proId])
+  @@index([jobId,status,amountCents])
+}
+
+model PaymentIntent {
+  id String @id @default(uuid())
+  jobId String @unique
+  provider String @default("stitch")
+  providerReference String?
+  amountCents Int
+  currency String @default("ZAR")
+  status PaymentStatus @default(CREATED)
+  checkoutUrl String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  job Job @relation(fields:[jobId], references:[id], onDelete:Cascade)
+  escrow EscrowTransaction?
+  @@index([providerReference])
+}
+
+model EscrowTransaction {
+  id String @id @default(uuid())
+  jobId String @unique
+  proId String
+  paymentIntentId String @unique
+  amountCents Int
+  currency String @default("ZAR")
+  status EscrowStatus @default(AWAITING_PAYMENT)
+  lockedAt DateTime?
+  proofSubmittedAt DateTime?
+  confirmedAt DateTime?
+  releasedAt DateTime?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  job Job @relation(fields:[jobId], references:[id], onDelete:Cascade)
+  pro User @relation("ProEscrow", fields:[proId], references:[id])
+  paymentIntent PaymentIntent @relation(fields:[paymentIntentId], references:[id])
+  proofs Proof[]
+  @@index([proId,status])
+}
+
+model Proof {
+  id String @id @default(uuid())
+  escrowId String
+  url String
+  kind String @default("PHOTO")
+  createdAt DateTime @default(now())
+  escrow EscrowTransaction @relation(fields:[escrowId], references:[id], onDelete:Cascade)
+}
+
+model Dispute {
+  id String @id @default(uuid())
+  jobId String
+  openedById String
+  reason String
+  status DisputeStatus @default(OPEN)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  job Job @relation(fields:[jobId], references:[id], onDelete:Cascade)
+  openedBy User @relation("OpenedDisputes", fields:[openedById], references:[id])
+  @@index([jobId,status])
+}
+
+model BankAccount {
+  id String @id @default(uuid())
+  userId String @unique
+  accountHolder String
+  bankName String
+  accountNumberLast4 String
+  accountNumberEncrypted String
+  branchCode String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  user User @relation(fields:[userId], references:[id], onDelete:Cascade)
+}
+
+model Activity {
+  id String @id @default(uuid())
+  userId String?
+  jobId String?
+  type String
+  message String
+  metadata Json?
+  createdAt DateTime @default(now())
+  user User? @relation(fields:[userId], references:[id], onDelete:SetNull)
+  job Job? @relation(fields:[jobId], references:[id], onDelete:SetNull)
+  @@index([userId,createdAt])
+  @@index([jobId,createdAt])
+}
+
+model IdempotencyKey {
+  id String @id @default(uuid())
+  key String
+  userId String
+  route String
+  requestHash String
+  responseJson Json?
+  statusCode Int?
+  createdAt DateTime @default(now())
+  @@unique([key,userId,route])
+}

@@ -1,0 +1,1 @@
+import {Controller,Get} from '@nestjs/common';import {PrismaService} from '../prisma/prisma.service';@Controller('health')export class HealthController{constructor(private prisma:PrismaService){}@Get()async get(){await this.prisma.$queryRaw`SELECT 1`;return {status:'ok',service:'haus-pro-api',timestamp:new Date().toISOString()}}}

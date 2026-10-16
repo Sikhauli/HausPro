@@ -1,0 +1,57 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+
+/**
+ * Runs an async fn on mount + exposes refresh.
+ * Ignores stale responses if the caller unmounts.
+ */
+export function useAsync(fn, deps = []) {
+  const [data, setData] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState('');
+  const alive = useRef(true);
+
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
+
+  const run = useCallback(
+    async (mode) => {
+      if (mode === 'refresh') setRefreshing(true);
+      else setLoading(true);
+      setError('');
+      try {
+        const result = await fn();
+        if (alive.current) setData(result);
+      } catch (e) {
+        if (alive.current) {
+          setError(e?.userMessage || e?.message || 'Something went wrong.');
+        }
+      } finally {
+        if (alive.current) {
+          setLoading(false);
+          setRefreshing(false);
+        }
+      }
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    deps
+  );
+
+  useEffect(() => {
+    run('load');
+  }, [run]);
+
+  return {
+    data,
+    loading,
+    refreshing,
+    error,
+    refresh: () => run('refresh'),
+    reload: () => run('load'),
+    setData,
+  };
+}

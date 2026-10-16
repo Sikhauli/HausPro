@@ -1,0 +1,7 @@
+import React from 'react';
+import { Pressable, Text, View } from 'react-native';
+import { useRouter } from 'expo-router';
+import { Ionicons } from '@expo/vector-icons';
+import AppHeader from '../../src/components/AppHeader';
+import { useAppTheme } from '../../src/theme/ThemeProvider';
+export default function DeleteAccountInfo(){const {colors:C,radius}=useAppTheme();const r=useRouter();return <View style={{flex:1,backgroundColor:C.bg}}><AppHeader title="Delete account" subtitle="DATA & PRIVACY" showBack/><View style={{padding:16}}><View style={{padding:16,borderRadius:radius.lg,borderWidth:1,borderColor:C.border,backgroundColor:C.surface}}><Ionicons name="information-circle-outline" size={25} color={C.warning}/><Text style={{color:C.text,fontWeight:'900',fontSize:16,marginTop:10}}>Account deletion requires review</Text><Text style={{color:C.muted,fontSize:13,lineHeight:20,marginTop:8}}>A self-service deletion endpoint is not available yet. Open a support ticket with category ACCOUNT and request deletion. Support must verify ownership and check for active jobs, disputes, outstanding payouts and legally required records before closing the account.</Text><Pressable onPress={()=>r.push({pathname:'/support/new',params:{category:'ACCOUNT',subject:'Account deletion request'}})} style={{backgroundColor:C.primary,padding:14,borderRadius:radius.md,alignItems:'center',marginTop:18}}><Text style={{color:'#fff',fontWeight:'900'}}>Contact support</Text></Pressable></View></View></View>}

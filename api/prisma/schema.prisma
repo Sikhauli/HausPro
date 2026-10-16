@@ -1,0 +1,722 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+  //directUrl = env("DIRECT_URL")
+}
+
+// ─────────────────────────────────────────────────────────────
+// Identity
+// ─────────────────────────────────────────────────────────────
+
+model User {
+  id               String              @id @default(uuid())
+  email            String              @unique
+  phone            String?             @unique
+  username         String?             @unique
+  passwordHash     String
+  role             Role                @default(CLIENT)
+  roleChosenAt     DateTime?
+  createdAt        DateTime            @default(now())
+  updatedAt        DateTime            @updatedAt
+  activities       Activity[]
+  bankAccount      BankAccount?
+  disputes         Dispute[]           @relation("OpenedDisputes")
+  resolvedDisputes Dispute[]           @relation("ResolvedDisputes")
+  escrowAsPro      EscrowTransaction[] @relation("ProEscrow")
+  jobs             Job[]               @relation("ClientJobs")
+  profile          Profile?
+  quotes           Quote[]             @relation("ProQuotes")
+  refreshTokens    RefreshToken[]
+  verification     Verification?
+
+  notifications      Notification[]
+  chatParticipants   ChatParticipant[]
+  messagesSent       Message[]
+  auditEvents        AuditEvent[]
+  passwordResetCodes PasswordResetCode[]
+  supportTickets      SupportTicket[] @relation("SupportRequester")
+  supportMessages     SupportTicketMessage[]
+  notificationPreference NotificationPreference?
+  payoutTransfers       PayoutTransfer[]
+  notificationOutbox    NotificationOutbox[]
+  phoneOtpCodes         PhoneOtpCode[]
+  pushDeviceTokens      PushDeviceToken[]
+}
+
+model Profile {
+  userId             String             @id
+  fullName           String?
+  avatarUrl          String?
+  verificationStatus VerificationStatus @default(UNVERIFIED)
+  skills             String[]           @default([])
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
+  user               User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model PasswordResetCode {
+  id         String    @id @default(uuid())
+  userId     String
+  codeHash   String
+  expiresAt  DateTime
+  verifiedAt DateTime?
+  usedAt     DateTime?
+  attempts   Int       @default(0)
+  createdAt  DateTime  @default(now())
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, expiresAt])
+}
+
+model RefreshToken {
+  id             String    @id @default(uuid())
+  userId         String
+  familyId       String
+  tokenHash      String    @unique
+  expiresAt      DateTime
+  consumedAt     DateTime?
+  revokedAt      DateTime?
+  revokedReason  String?
+  deviceId       String?
+  devicePlatform String?
+  userAgent      String?
+  createdByIp    String?
+  createdAt      DateTime  @default(now())
+  user           User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, familyId])
+  @@index([expiresAt])
+}
+
+model Verification {
+  id             String              @id @default(uuid())
+  userId         String              @unique
+  status         VerificationStatus  @default(UNVERIFIED)
+  phoneVerified  Boolean             @default(false)
+  idAssetUrl     String?
+  selfieAssetUrl String?
+  submittedAt    DateTime?
+  reviewedAt     DateTime?
+  reviewReason   String?
+  user           User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  assets         VerificationAsset[]
+
+  @@index([status, submittedAt])
+}
+
+model VerificationAsset {
+  id             String                @id @default(uuid())
+  verificationId String
+  kind           VerificationAssetKind
+  url            String
+  createdAt      DateTime              @default(now())
+  verification   Verification          @relation(fields: [verificationId], references: [id], onDelete: Cascade)
+
+  @@index([verificationId, kind])
+}
+
+// ─────────────────────────────────────────────────────────────
+// Jobs & Quotes
+// ─────────────────────────────────────────────────────────────
+
+model Job {
+  id            String             @id @default(uuid())
+  clientId      String
+  title         String
+  description   String
+  location      String?
+  amountCents   Int?
+  currency      String             @default("ZAR")
+  status        JobStatus          @default(OPEN)
+  createdAt     DateTime           @default(now())
+  updatedAt     DateTime           @updatedAt
+  activities    Activity[]
+  chats         Chat[]
+  disputes      Dispute[]
+  escrow        EscrowTransaction?
+  client        User               @relation("ClientJobs", fields: [clientId], references: [id])
+  paymentIntent PaymentIntent?
+  quotes        Quote[]
+  ledgerEntries LedgerEntry[]
+  payoutTransfers PayoutTransfer[]
+  refundTransfers RefundTransfer[]
+  clientGeneratedUuid String?
+
+
+  @@unique([clientId, clientGeneratedUuid])
+  @@index([clientId, status, clientGeneratedUuid])
+  @@index([status, createdAt])
+}
+
+model Quote {
+  id          String      @id @default(uuid())
+  jobId       String
+  proId       String
+  amountCents Int
+  currency    String      @default("ZAR")
+  message     String?
+  status      QuoteStatus @default(SUBMITTED)
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+  job         Job         @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  pro         User        @relation("ProQuotes", fields: [proId], references: [id])
+
+  @@unique([jobId, proId])
+  @@index([jobId, status, amountCents])
+  @@index([proId, status, createdAt])
+}
+
+// ─────────────────────────────────────────────────────────────
+// Payments & Escrow
+// ─────────────────────────────────────────────────────────────
+
+model PaymentIntent {
+  id                String             @id @default(uuid())
+  jobId             String             @unique
+  provider          String             @default("stitch")
+  providerReference String?
+  amountCents       Int
+  currency          String             @default("ZAR")
+  status            PaymentStatus      @default(CREATED)
+  checkoutUrl       String?
+  createdAt         DateTime           @default(now())
+  updatedAt         DateTime           @updatedAt
+  escrow            EscrowTransaction?
+  job               Job                @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  ledgerEntries     LedgerEntry[]
+  attempts          PaymentAttempt[]
+
+  @@index([providerReference])
+  @@index([status, createdAt])
+}
+
+model PaymentAttempt {
+  id               String        @id @default(uuid())
+  paymentIntentId  String
+  attemptNumber    Int
+  externalReference String       @unique
+  providerReference String?      @unique
+  checkoutUrl      String?
+  status           String        @default("PROCESSING")
+  createdAt        DateTime      @default(now())
+  updatedAt        DateTime      @updatedAt
+  paymentIntent    PaymentIntent @relation(fields: [paymentIntentId], references: [id], onDelete: Restrict)
+  webhookEvents    ProviderWebhookEvent[]
+
+  @@unique([paymentIntentId, attemptNumber])
+  @@index([paymentIntentId, status])
+  @@index([status, updatedAt])
+}
+
+model EscrowTransaction {
+  id               String        @id @default(uuid())
+  jobId            String        @unique
+  proId            String
+  paymentIntentId  String        @unique
+  amountCents      Int
+  currency         String        @default("ZAR")
+  status           EscrowStatus  @default(AWAITING_PAYMENT)
+  lockedAt         DateTime?
+  fundedAt         DateTime?
+  proofSubmittedAt DateTime?
+  confirmedAt      DateTime?
+  autoReleaseAt    DateTime?
+  releasedAt       DateTime?
+  createdAt        DateTime      @default(now())
+  updatedAt        DateTime      @updatedAt
+  releasedBy       String?        
+  job              Job           @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  paymentIntent    PaymentIntent @relation(fields: [paymentIntentId], references: [id])
+  pro              User          @relation("ProEscrow", fields: [proId], references: [id])
+  proofs           Proof[]
+  ledgerEntries    LedgerEntry[]
+  payoutTransfer   PayoutTransfer?
+  refundTransfers  RefundTransfer[]
+
+  @@index([proId, status])
+  @@index([status, updatedAt])
+}
+
+model Proof {
+  id        String            @id @default(uuid())
+  escrowId  String
+  url       String
+  kind      String            @default("PHOTO")
+  createdAt DateTime          @default(now())
+  escrow    EscrowTransaction @relation(fields: [escrowId], references: [id], onDelete: Cascade)
+
+  @@index([escrowId, createdAt])
+}
+
+// ─────────────────────────────────────────────────────────────
+// Disputes
+// ─────────────────────────────────────────────────────────────
+
+model Dispute {
+  id             String        @id @default(uuid())
+  jobId          String
+  openedById     String
+  resolvedById   String?
+  reason         String
+  resolutionNote String?
+  reviewNote     String?
+  priorEscrowStatus EscrowStatus?
+  resolutionApprovalAction String?
+  resolutionApprovedById String?
+  resolutionApprovedAt DateTime?
+  status         DisputeStatus @default(OPEN)
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+  resolvedAt     DateTime?
+  job            Job           @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  openedBy       User          @relation("OpenedDisputes", fields: [openedById], references: [id])
+  resolvedBy     User?         @relation("ResolvedDisputes", fields: [resolvedById], references: [id])
+  refundTransfer RefundTransfer?
+
+  @@index([jobId, status])
+  @@index([openedById, createdAt])
+  @@index([status, createdAt])
+}
+
+// ─────────────────────────────────────────────────────────────
+// Financial
+// ─────────────────────────────────────────────────────────────
+
+model BankAccount {
+  id                     String   @id @default(uuid())
+  userId                 String   @unique
+  accountHolder          String
+  bankName               String
+  accountNumberLast4     String
+  accountNumberEncrypted String
+  branchCode             String
+  accountType            String   @default("current")
+  accountTypeConfirmedAt DateTime?
+  payoutHoldUntil        DateTime?
+  lastChangedAt          DateTime?
+  createdAt              DateTime @default(now())
+  updatedAt              DateTime @updatedAt
+  user                   User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+// ─────────────────────────────────────────────────────────────
+// Comms
+// ─────────────────────────────────────────────────────────────
+
+model Notification {
+  id        String    @id @default(uuid())
+  userId    String
+  jobId     String?
+  chatId    String?
+  type      String
+  title     String
+  body      String
+  data      Json?
+  readAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, readAt, createdAt])
+  @@index([jobId, createdAt])
+  @@index([chatId, createdAt])
+}
+
+model Chat {
+  id           String            @id @default(uuid())
+  jobId        String?
+  createdAt    DateTime          @default(now())
+  updatedAt    DateTime          @default(now()) @updatedAt
+  job          Job?              @relation(fields: [jobId], references: [id], onDelete: SetNull)
+  participants ChatParticipant[]
+  messages     Message[]
+
+  @@index([jobId, updatedAt])
+}
+
+model ChatParticipant {
+  chatId   String
+  userId   String
+  joinedAt DateTime @default(now())
+
+  chat Chat @relation(fields: [chatId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([chatId, userId])
+  @@index([userId, joinedAt])
+}
+
+model Message {
+  id        String    @id @default(uuid())
+  chatId    String
+  senderId  String
+  body      String
+  metadata  Json?
+  createdAt DateTime  @default(now())
+  readAt    DateTime?
+
+  chat   Chat @relation(fields: [chatId], references: [id], onDelete: Cascade)
+  sender User @relation(fields: [senderId], references: [id], onDelete: Cascade)
+
+  @@index([chatId, createdAt])
+  @@index([senderId, createdAt])
+}
+
+// ─────────────────────────────────────────────────────────────
+// Notification preferences
+// ─────────────────────────────────────────────────────────────
+
+model NotificationPreference {
+  userId       String   @id
+  pushEnabled  Boolean  @default(true)
+  emailEnabled Boolean  @default(true)
+  smsEnabled   Boolean  @default(false)
+  updatedAt    DateTime @updatedAt
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+// ─────────────────────────────────────────────────────────────
+// Customer support
+// ─────────────────────────────────────────────────────────────
+
+model SupportTicket {
+  id          String                 @id @default(uuid())
+  requesterId String
+  subject     String
+  category    String
+  priority    SupportPriority        @default(NORMAL)
+  status      SupportTicketStatus    @default(OPEN)
+  createdAt   DateTime               @default(now())
+  updatedAt   DateTime               @updatedAt
+  closedAt    DateTime?
+  requester   User                   @relation("SupportRequester", fields: [requesterId], references: [id], onDelete: Cascade)
+  messages    SupportTicketMessage[]
+
+  @@index([requesterId, status, updatedAt])
+  @@index([status, priority, updatedAt])
+}
+
+model SupportTicketMessage {
+  id        String        @id @default(uuid())
+  ticketId  String
+  authorId  String
+  body      String
+  internal  Boolean       @default(false)
+  createdAt DateTime      @default(now())
+  ticket    SupportTicket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  author    User          @relation(fields: [authorId], references: [id], onDelete: Cascade)
+
+  @@index([ticketId, createdAt])
+  @@index([authorId, createdAt])
+}
+
+// ─────────────────────────────────────────────────────────────
+// Ops / Audit
+// ─────────────────────────────────────────────────────────────
+
+model Activity {
+  id        String   @id @default(uuid())
+  userId    String?
+  jobId     String?
+  type      String
+  message   String
+  metadata  Json?
+  createdAt DateTime @default(now())
+  job       Job?     @relation(fields: [jobId], references: [id], onDelete: SetNull)
+  user      User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([userId, createdAt])
+  @@index([jobId, createdAt])
+  @@index([type, createdAt])
+}
+
+model AuditEvent {
+  id            String   @id @default(uuid())
+  userId        String?
+  action        String
+  resourceType  String
+  resourceId    String?
+  correlationId String?
+  ipAddress     String?
+  userAgent     String?
+  metadata      Json?
+  createdAt     DateTime @default(now())
+  user          User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([userId, createdAt])
+  @@index([resourceType, resourceId, createdAt])
+  @@index([action, createdAt])
+  @@index([correlationId])
+}
+
+model IdempotencyKey {
+  id           String   @id @default(uuid())
+  key          String
+  userId       String
+  route        String
+  requestHash  String
+  responseJson Json?
+  statusCode   Int?
+  createdAt    DateTime @default(now())
+
+  @@unique([key, userId, route])
+  @@index([createdAt])
+}
+
+// ─────────────────────────────────────────────────────────────
+// Enums
+// ─────────────────────────────────────────────────────────────
+
+
+// Immutable, append-only journal. Amounts are always positive integer minor units;
+// debit/credit entries for a financial event must balance per currency.
+model LedgerReconciliationSnapshot {
+  id                 String   @id @default("global")
+  byCurrency         Json
+  unbalancedJournals Json
+  updatedAt          DateTime @updatedAt
+}
+
+model LedgerEntry {
+  id                String          @id @default(uuid())
+  idempotencyKey    String          @unique
+  journalId         String
+  type              LedgerEntryType
+  accountCode       String
+  direction         LedgerDirection
+  jobId             String
+  paymentIntentId   String?
+  escrowId          String?
+  amountCents       Int
+  currency          String
+  providerReference  String?
+  metadata           Json?
+  createdAt          DateTime        @default(now())
+
+  @@index([jobId, createdAt])
+  @@index([paymentIntentId, createdAt])
+  @@index([escrowId, createdAt])
+  @@index([type, createdAt])
+  job               Job                @relation(fields: [jobId], references: [id], onDelete: Restrict)
+  paymentIntent     PaymentIntent?      @relation(fields: [paymentIntentId], references: [id], onDelete: Restrict)
+  escrow            EscrowTransaction? @relation(fields: [escrowId], references: [id], onDelete: Restrict)
+
+  @@index([journalId, currency])
+}
+
+
+model PayoutTransfer {
+  id                String   @id @default(uuid())
+  escrowId          String   @unique
+  jobId             String
+  proId             String
+  resolutionDisputeId String?
+  approvedById       String?
+  provider          String   @default("stitch")
+  providerReference String?  @unique
+  nonce             String   @unique
+  amountCents       Int
+  platformFeeCents  Int      @default(0)
+  currency          String
+  status            String   @default("QUEUED")
+  failureReason     String?
+  attempts          Int      @default(0)
+  nextAttemptAt     DateTime @default(now())
+  submittedAt       DateTime?
+  settledAt         DateTime?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+  escrow            EscrowTransaction @relation(fields: [escrowId], references: [id], onDelete: Restrict)
+  job               Job               @relation(fields: [jobId], references: [id], onDelete: Restrict)
+  pro               User              @relation(fields: [proId], references: [id], onDelete: Restrict)
+  @@index([status, nextAttemptAt])
+  @@index([proId, createdAt])
+}
+
+
+model RefundTransfer {
+  id                String   @id @default(uuid())
+  disputeId         String   @unique
+  escrowId          String
+  jobId             String
+  provider          String   @default("stitch")
+  providerReference String?  @unique
+  nonce             String   @unique
+  amountCents       Int
+  currency          String
+  status            String   @default("QUEUED")
+  failureReason     String?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+  settledAt         DateTime?
+  dispute           Dispute           @relation(fields: [disputeId], references: [id], onDelete: Restrict)
+  escrow            EscrowTransaction @relation(fields: [escrowId], references: [id], onDelete: Restrict)
+  job               Job               @relation(fields: [jobId], references: [id], onDelete: Restrict)
+  @@index([status, createdAt])
+}
+
+model NotificationOutbox {
+  id          String   @id @default(uuid())
+  userId      String
+  channel     String
+  destination String
+  template    String
+  payload     Json
+  status      String   @default("PENDING")
+  attempts    Int      @default(0)
+  nextAttemptAt DateTime @default(now())
+  lastError   String?
+  sentAt      DateTime?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  user        User     @relation(fields: [userId], references: [id], onDelete: Restrict)
+  @@index([status, nextAttemptAt])
+  @@index([userId, createdAt])
+}
+
+model PhoneOtpCode {
+  id         String   @id @default(uuid())
+  userId     String
+  phone      String
+  codeHash   String
+  expiresAt  DateTime
+  verifiedAt DateTime?
+  consumedAt DateTime?
+  attempts   Int      @default(0)
+  createdAt  DateTime @default(now())
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@index([userId, expiresAt])
+  @@index([phone, createdAt])
+}
+
+model PushDeviceToken {
+  id        String   @id @default(uuid())
+  userId    String
+  token     String   @unique
+  platform  String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@index([userId, updatedAt])
+}
+
+model ProviderWebhookEvent {
+  id            String   @id @default(uuid())
+  provider      String
+  eventId       String
+  eventType     String
+  payloadHash   String
+  status        String   @default("RECEIVED")
+  processedAt   DateTime?
+  failureReason String?
+  paymentAttemptId String?
+  paymentAttempt PaymentAttempt? @relation(fields: [paymentAttemptId], references: [id], onDelete: Restrict)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@unique([provider, eventId])
+  @@index([provider, status, createdAt])
+}
+
+enum LedgerEntryType {
+  PAYMENT_CAPTURED
+  ESCROW_FUNDED
+  PAYOUT_INITIATED
+  PAYOUT_SETTLED
+  REFUND_INITIATED
+  REFUND_SETTLED
+  PLATFORM_FEE
+  REVERSAL
+}
+
+enum LedgerDirection {
+  DEBIT
+  CREDIT
+}
+
+enum Role {
+  CLIENT
+  PRO
+  ADMIN
+}
+
+enum VerificationStatus {
+  UNVERIFIED
+  PENDING_REVIEW
+  VERIFIED
+  REJECTED
+}
+
+enum JobStatus {
+  OPEN
+  QUOTING
+  ACCEPTED
+  IN_PROGRESS
+  AWAITING_CONFIRMATION
+  COMPLETED
+  DISPUTED
+  CANCELLED
+}
+
+enum QuoteStatus {
+  SUBMITTED
+  ACCEPTED
+  REJECTED
+  WITHDRAWN
+}
+
+enum PaymentStatus {
+  CREATED
+  PROCESSING
+  PAID
+  FAILED
+  CANCELLED
+  REFUNDED
+}
+
+enum EscrowStatus {
+  AWAITING_PAYMENT
+  LOCKED
+  PROOF_SUBMITTED
+  CONFIRMED
+  PAYOUT_PENDING
+  PAYOUT_REVERSED
+  RELEASED
+  DISPUTED
+  REFUNDED
+}
+
+enum DisputeStatus {
+  OPEN
+  UNDER_REVIEW
+  RESOLVED_CLOSED
+  RESOLVED_RELEASE
+  RESOLVED_REFUND
+}
+
+enum VerificationAssetKind {
+  ID
+  ID_FRONT
+  ID_BACK
+  SELFIE
+  OTHER
+}
+
+
+enum SupportPriority {
+  LOW
+  NORMAL
+  HIGH
+}
+
+enum SupportTicketStatus {
+  OPEN
+  IN_PROGRESS
+  WAITING_ON_USER
+  RESOLVED
+  CLOSED
+}

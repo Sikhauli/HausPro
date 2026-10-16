@@ -1,0 +1,7 @@
+import React, { useState } from 'react';
+import { ActivityIndicator, Alert, Pressable, Text, View } from 'react-native';
+import { useRouter } from 'expo-router';
+import AppHeader from '../../src/components/AppHeader';
+import { useAppTheme } from '../../src/theme/ThemeProvider';
+import { useAuth } from '../../src/providers/AuthProvider';
+export default function SignOutScreen(){const {colors:C,radius}=useAppTheme();const r=useRouter();const {signOut}=useAuth();const [busy,setBusy]=useState(false);const confirm=()=>Alert.alert('Sign out?', 'Your local session will be cleared.',[{text:'Cancel',style:'cancel'},{text:'Sign out',style:'destructive',onPress:async()=>{setBusy(true);try{await signOut();r.replace('/(auth)/login')}finally{setBusy(false)}}}]);return <View style={{flex:1,backgroundColor:C.bg}}><AppHeader title="Sign out" subtitle="END SESSION" showBack/><View style={{padding:20}}><Text style={{color:C.text,fontSize:16,fontWeight:'800'}}>Ready to leave?</Text><Text style={{color:C.muted,lineHeight:20,marginTop:8,marginBottom:20}}>Pending offline actions may not have synced yet. Check the sync queue before signing out if you need those changes delivered.</Text><Pressable disabled={busy} onPress={confirm} style={{backgroundColor:C.primary,padding:15,borderRadius:radius.md,alignItems:'center'}}>{busy?<ActivityIndicator color="#fff"/>:<Text style={{color:'#fff',fontWeight:'900'}}>Sign out of this device</Text>}</Pressable></View></View>}
