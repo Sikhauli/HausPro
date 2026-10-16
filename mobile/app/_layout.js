@@ -1,11 +1,10 @@
 import React, { useEffect, useState } from 'react';
-import { View } from 'react-native';
+import { View, Platform } from 'react-native';
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import * as SplashScreen from 'expo-splash-screen';
 import * as Notifications from 'expo-notifications';
 import Constants from 'expo-constants';
-import { Platform } from 'react-native';
 import { useAuth } from '../src/providers/AuthProvider';
 import { typedApi } from '../src/core/api/client';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
@@ -14,15 +13,13 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { ThemeProvider, useAppTheme } from '../src/theme/ThemeProvider';
 import { NetworkProvider } from '../src/providers/NetworkProvider';
 import { AuthProvider } from '../src/providers/AuthProvider';
-import { QueryProvider } from '../src/core/query/QueryProvider';
+import { QueryProvider } from '../src/core/query/queryProvider';
 
 SplashScreen.preventAutoHideAsync().catch(() => {});
 
 /**
- * Inner component — has access to ThemeProvider so it can
- *   - paint the root background
- *   - drive the StatusBar style
- *   - hide the splash once the theme is resolved
+ * Inner component — paints the root background, drives the status bar,
+ * and hides the splash once the first frame can render.
  */
 function RootNavigator() {
   const { colors: C, mode } = useAppTheme();
@@ -44,37 +41,34 @@ function RootNavigator() {
         if (__DEV__) console.warn('Push registration deferred:', error?.message || 'registration failed');
       }
     }
-    registerPush();
+    void registerPush();
     return () => { cancelled = true; };
   }, [authenticated, user?.id]);
+
   const [ready, setReady] = useState(false);
 
   useEffect(() => {
-    // Small defer so the first frame has painted
     const t = setTimeout(() => setReady(true), 0);
     return () => clearTimeout(t);
   }, []);
 
   useEffect(() => {
-    if (!ready) return;
-    SplashScreen.hideAsync().catch(() => {});
+    if (ready) SplashScreen.hideAsync().catch(() => {});
   }, [ready]);
 
   return (
     <View style={{ flex: 1, backgroundColor: C.bg }}>
       <StatusBar style={mode === 'dark' ? 'light' : 'dark'} />
-
       <Stack
         screenOptions={{
           headerShown: false,
-          animation: 'fade',
-          // ✅ Paint each screen with the theme bg — no transparency
+          // Native directional transitions feel more continuous than fading
+          // every screen, especially when drilling into a job or transaction.
+          animation: 'slide_from_right',
           contentStyle: { backgroundColor: C.bg },
-          // Optional: fade feels calmer for auth flows
-          animationDuration: 220,
+          animationDuration: 200,
         }}
       >
-        {/* Named groups make intent clear at the layout level */}
         <Stack.Screen name="(auth)" />
         <Stack.Screen name="(onboarding)" />
         <Stack.Screen name="(tabs-client)" />
