@@ -13,7 +13,7 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { ThemeProvider, useAppTheme } from '../src/theme/ThemeProvider';
 import { NetworkProvider } from '../src/providers/NetworkProvider';
 import { AuthProvider } from '../src/providers/AuthProvider';
-import { QueryProvider } from '../src/core/query/queryProvider';
+import { QueryProvider } from '../src/core/query/QueryProvider';
 
 SplashScreen.preventAutoHideAsync().catch(() => {});
 
@@ -64,7 +64,7 @@ function RootNavigator() {
           headerShown: false,
           // Native directional transitions feel more continuous than fading
           // every screen, especially when drilling into a job or transaction.
-          animation: 'slide_from_right',
+          animation: 'default',
           contentStyle: { backgroundColor: C.bg },
           animationDuration: 200,
         }}
