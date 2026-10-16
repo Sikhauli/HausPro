@@ -15,8 +15,15 @@ import { secureSession } from '../core/storage/secureSession';
 import { onSessionExpired } from '../lib/sessionEvents';
 import { Platform } from 'react-native';
 import { typedApi } from '../core/api/client';
+import { queryClient } from '../core/query/client';
 
 const AuthContext = createContext(undefined);
+
+function clearPrivateCache() {
+  // Cancel in-flight reads before removing data tied to the current identity.
+  void queryClient.cancelQueries();
+  queryClient.clear();
+}
 
 function normalizeUser(user) {
   if (!user) return null;
@@ -33,7 +40,6 @@ function normalizeUser(user) {
     profile: profile
       ? {
           ...profile,
-
           // Preserve the original API shape as well as the app shape.
           full_name: profile.fullName ?? null,
           avatar_url: profile.avatarUrl ?? null,
@@ -55,30 +61,29 @@ export function AuthProvider({ children }) {
 
   const loadUser = useCallback(async () => {
     const requestId = ++requestIdRef.current;
-
     setStatus('loading');
 
     try {
       const response = await API.auth.me();
 
-      // Ignore stale responses.
-      if (requestId !== requestIdRef.current) {
-        return null;
-      }
+      if (requestId !== requestIdRef.current) return null;
 
       const nextUser = normalizeUser(response?.data);
+      const previousUserId = userRef.current?.id ?? null;
+      const nextUserId = nextUser?.id ?? null;
+
+      // Query keys are not universally user-scoped yet, so never carry cached
+      // private responses across account changes.
+      if (previousUserId !== nextUserId) clearPrivateCache();
 
       setUser(nextUser);
       setStatus(nextUser ? 'authenticated' : 'unauthenticated');
-
       return nextUser;
     } catch (error) {
-      // Ignore stale errors too.
-      if (requestId !== requestIdRef.current) {
-        return null;
-      }
+      if (requestId !== requestIdRef.current) return null;
 
       if (error?.status === 401 || error?.status === 403) {
+        clearPrivateCache();
         await secureSession.clear();
         setUser(null);
         setStatus('unauthenticated');
@@ -87,38 +92,35 @@ export function AuthProvider({ children }) {
         setStatus(userRef.current ? 'authenticated' : 'unauthenticated');
       }
 
-      // Don't expose auth/network details to the UI.
-      // Log only in development.
-      if (__DEV__) {
-        console.error('Auth initialization failed:', error);
-      }
-
+      if (__DEV__) console.error('Auth initialization failed:', error);
       return null;
     }
   }, []);
 
   useEffect(() => {
-    loadUser();
+    void loadUser();
     const unsubscribe = onSessionExpired(() => {
       requestIdRef.current += 1;
+      clearPrivateCache();
       setUser(null);
       setStatus('unauthenticated');
     });
 
-    // Invalidate an in-flight request on unmount.
     return () => {
       unsubscribe();
       requestIdRef.current += 1;
     };
   }, [loadUser]);
 
-  const refresh = useCallback(() => {
-    return loadUser();
-  }, [loadUser]);
+  const refresh = useCallback(() => loadUser(), [loadUser]);
 
   const signOut = useCallback(async () => {
-    // Invalidate any pending / stale request first.
     requestIdRef.current += 1;
+
+    // Remove private cached data immediately; do not wait for the network.
+    clearPrivateCache();
+    setUser(null);
+    setStatus('unauthenticated');
 
     try {
       if (user && ['ios', 'android'].includes(Platform.OS)) {
@@ -129,15 +131,16 @@ export function AuthProvider({ children }) {
             const token = await Notifications.getExpoPushTokenAsync({ projectId });
             await typedApi.notifications.removeCurrentDevice(token.data);
           }
-        } catch (error) { if (__DEV__) console.warn('Could not unregister push token during logout'); }
+        } catch (error) {
+          if (__DEV__) console.warn('Could not unregister push token during logout');
+        }
       }
       await API.auth.logout();
     } catch (error) {
-      if (__DEV__) {
-        console.error('Logout failed:', error);
-      }
+      if (__DEV__) console.error('Logout failed:', error);
     } finally {
-      // Always clear local auth state.
+      // Always clear local auth state, even if remote logout fails.
+      clearPrivateCache();
       setUser(null);
       setStatus('unauthenticated');
     }
@@ -147,17 +150,9 @@ export function AuthProvider({ children }) {
     () => ({
       user,
       profile: user?.profile ?? null,
-
-      // Keep the session semantic rather than pretending
-      // `true` is an access token.
-      session:
-        status === 'authenticated'
-          ? { user }
-          : null,
-
+      session: status === 'authenticated' ? { user } : null,
       loading: status === 'loading',
       authenticated: status === 'authenticated',
-
       refresh,
       refreshProfile: refresh,
       signOut,
@@ -176,9 +171,7 @@ export function useAuth() {
   const context = useContext(AuthContext);
 
   if (context === undefined) {
-    throw new Error(
-      'useAuth must be used within an AuthProvider'
-    );
+    throw new Error('useAuth must be used within an AuthProvider');
   }
 
   return context;
