@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   View, Text, StyleSheet, ScrollView, Pressable,
   ActivityIndicator, Alert,
@@ -20,6 +20,8 @@ export default function Queue() {
   const insets = useSafeAreaInsets();
   const { user } = useAuth();
   const { online } = useNetwork();
+  const currentUserIdRef = useRef(user?.id);
+  currentUserIdRef.current = user?.id;
 
   const [items, setItems] = useState([]);
   const [unassignedCount, setUnassignedCount] = useState(0);
@@ -42,7 +44,7 @@ export default function Queue() {
     if (!online || !user?.id || clearing) return;
     setClearing(true);
     try {
-      await syncPendingQueue(user.id, { retryFailed: true });
+      await syncPendingQueue(user.id, { retryFailed: true, shouldContinue: () => currentUserIdRef.current === user.id });
       await refresh();
     } finally {
       setClearing(false);
