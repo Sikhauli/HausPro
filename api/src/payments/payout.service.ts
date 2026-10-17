@@ -207,14 +207,14 @@ export class PayoutService {
             continue;
           }
         } catch { /* preserve the original failure and retry/reconcile later using the same nonce */ }
-        const attempts = transfer.attempts + 1;
-        const terminal = attempts >= 8;
+        // We could not prove whether the provider accepted this request. Do not automatically
+        // submit money again after an ambiguous result, even with a stable nonce, unless the
+        // provider's idempotency contract has been explicitly verified in sandbox.
         await this.prisma.payoutTransfer.update({ where: { id: transfer.id }, data: {
-          status: terminal ? 'NEEDS_REVIEW' : 'QUEUED', failureReason: error instanceof Error ? error.message.slice(0, 400) : 'Provider error',
-          nextAttemptAt: new Date(Date.now() + Math.min(6 * 60 * 60_000, 30_000 * 2 ** Math.min(attempts, 9))),
+          status: 'NEEDS_REVIEW',
+          failureReason: 'Provider submission outcome is uncertain; lookup by nonce did not confirm a transfer. Manual reconciliation required before retry.',
         } });
-        // Keep escrow PAYOUT_PENDING after an ambiguous provider timeout. Retry uses the same nonce.
-        this.logger.error(`payout submission failed transfer=${transfer.id} attempt=${attempts}`);
+        this.logger.error(`payout submission outcome unknown; manual reconciliation required transfer=${transfer.id}`);
       }
     }
   }
