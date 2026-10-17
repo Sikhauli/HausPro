@@ -4,7 +4,7 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [main, "codex/enterprise-performance-pass"]
+    branches: [main, "codex/**"]
   workflow_dispatch:
 
 permissions:
