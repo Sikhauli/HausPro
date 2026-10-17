@@ -14,9 +14,15 @@ import Constants from 'expo-constants';
 import { secureSession } from '../core/storage/secureSession';
 import { onSessionExpired } from '../lib/sessionEvents';
 import { Platform } from 'react-native';
-import { typedApi } from '../core/api/client';\nimport { queryClient } from '../core/query/client';
+import { typedApi } from '../core/api/client';
+import { queryClient } from '../core/query/client';
 
-const AuthContext = createContext(undefined);\n\nfunction clearPrivateCache() {\n  void queryClient.cancelQueries();\n  queryClient.clear();\n}
+const AuthContext = createContext(undefined);
+
+function clearPrivateCache() {
+  void queryClient.cancelQueries();
+  queryClient.clear();
+}
 
 function normalizeUser(user) {
   if (!user) return null;
