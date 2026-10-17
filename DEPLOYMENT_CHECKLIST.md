@@ -80,3 +80,15 @@
 - [ ] Reconcile all existing ambiguous/in-flight records created before this release before enabling payout workers.
 - [ ] Have finance approve the unknown-outcome runbook and the manual retry approval process.
 - [ ] Complete and sign off docs/PRODUCTION_OPERATIONS_RUNBOOK.md for the target production environment.
+
+
+## Phase 4 — release pipeline and final code hygiene
+
+- [ ] Configure the GitHub `staging` Environment with required reviewers where appropriate.
+- [ ] Add only staging-scoped `STAGING_DATABASE_URL` and `STAGING_HEALTH_URL` secrets.
+- [ ] Verify a staging backup and dispatch `.github/workflows/staging-migrate.yml` from the reviewed commit with both explicit confirmations.
+- [ ] Run post-migration business smoke tests for register/login/refresh/logout, job creation and quote acceptance, proof upload/review/confirmation/dispute, checkout/webhook, payout/refund reconciliation, notifications and account switching.
+- [ ] Complete physical iOS and Android tests on supported OS versions and at least one lower-memory device.
+- [ ] Capture accessibility review, cold-start/list-scroll performance measurements, crash reporting verification, release signing, privacy disclosures, and rollback evidence.
+- [ ] Run a security review for admin MFA/step-up controls, session revocation, authorization boundaries, upload object access and retention policy.
+- [ ] Keep real payout processing disabled until provider sandbox and finance sign-off evidence is attached to release approval.
