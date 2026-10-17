@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException, Injectable, Logger } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Cron } from '@nestjs/schedule';
 import { EscrowStatus, JobStatus, Role, Prisma } from '@prisma/client';
@@ -221,6 +221,20 @@ export class PayoutService {
 
   async handleVerifiedStitchWebhook(event: { eventId: string; eventType: 'disbursement' | 'refund'; payloadHash: string; providerReference: string; nonce?: string; status: string; reason?: string }) {
     let record = await this.prisma.providerWebhookEvent.findUnique({ where: { provider_eventId: { provider: 'stitch', eventId: event.eventId } } });
+    if (record && record.payloadHash !== event.payloadHash) {
+      await this.prisma.auditEvent.create({ data: {
+        action: 'STITCH_WEBHOOK_EVENT_ID_PAYLOAD_MISMATCH',
+        resourceType: 'ProviderWebhookEvent',
+        resourceId: event.eventId,
+        metadata: {
+          provider: 'stitch',
+          storedPayloadHash: record.payloadHash,
+          incomingPayloadHash: event.payloadHash,
+          eventType: event.eventType,
+        },
+      } });
+      throw new ConflictException('Provider webhook event ID was reused with a different payload; finance/security review required');
+    }
     if (record?.status === 'PROCESSED' || record?.status === 'IGNORED') return { received: true, duplicate: true, eventId: event.eventId };
     if (record?.status === 'PROCESSING' && record.updatedAt.getTime() > Date.now() - 2 * 60_000) return { received: true, processing: true, eventId: event.eventId };
     if (!record) {
