@@ -33,7 +33,7 @@ function RootNavigator() {
     let cancelled = false;
     const sync = () => {
       if (cancelled) return;
-      void syncPendingQueue(user.id).catch((error) => {
+      void syncPendingQueue(user.id, { shouldContinue: () => !cancelled }).catch((error) => {
         if (__DEV__) console.warn('Queued action sync deferred:', error?.message || 'sync failed');
       });
     };
