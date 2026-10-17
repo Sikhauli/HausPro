@@ -34,6 +34,7 @@ describe('EscrowService proof and confirmation safety', () => {
         findUniqueOrThrow: jest.fn().mockResolvedValue({ ...escrow, status: EscrowStatus.CONFIRMED, proofs: [] }),
       },
       job: { update: jest.fn().mockResolvedValue({ id: 'job-1', status: JobStatus.COMPLETED }) },
+      chat: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
       auditEvent: { create: jest.fn().mockResolvedValue({ id: 'audit-1' }) },
     };
     const prisma = {
