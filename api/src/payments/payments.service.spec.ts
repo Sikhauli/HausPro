@@ -1,5 +1,5 @@
 import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
-import { createHmac } from 'crypto';
+import { createHash, createHmac } from 'crypto';
 import { PaymentsService } from './payments.service';
 
 describe('PaymentsService webhook controls', () => {
@@ -76,5 +76,90 @@ describe('PaymentsService authorization', () => {
     await expect(service.create('client-1', { jobId: 'job-1', quoteId: 'quote-1' }))
       .rejects.toBeInstanceOf(BadRequestException);
     expect(prisma.paymentIntent.findUnique).not.toHaveBeenCalled();
+  });
+});
+
+
+describe('PaymentsService webhook idempotency and reconciliation', () => {
+  const secret = 'test-webhook-secret-that-is-at-least-32-characters';
+
+  const sign = (raw: Buffer) => createHmac('sha256', secret).update(raw).digest('hex');
+
+  it('acknowledges a duplicate processed webhook with the same payload hash', async () => {
+    const raw = Buffer.from(JSON.stringify({
+      eventId: 'evt-duplicate',
+      type: 'payment.failed',
+      data: { paymentIntentId: 'payment-1' },
+    }));
+    const payloadHash = createHash('sha256').update(raw).digest('hex');
+    const prisma = {
+      $transaction: jest.fn().mockRejectedValue(Object.assign(new Error('duplicate'), { code: 'P2002' })),
+      providerWebhookEvent: {
+        findUnique: jest.fn().mockResolvedValue({ status: 'PROCESSED', payloadHash }),
+      },
+    } as any;
+    const service = new PaymentsService(
+      prisma,
+      {} as any,
+      { get: (key: string, fallback?: string) => key === 'PAYMENT_WEBHOOK_SECRET' ? secret : fallback } as any,
+      { enqueueNotification: jest.fn() } as any,
+    );
+
+    await expect(service.handleProviderWebhook(raw, sign(raw))).resolves.toMatchObject({
+      received: true,
+      duplicate: true,
+      eventId: 'evt-duplicate',
+    });
+    expect(prisma.providerWebhookEvent.findUnique).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects a successful provider event whose amount differs from the stored payment', async () => {
+    const raw = Buffer.from(JSON.stringify({
+      eventId: 'evt-wrong-amount',
+      type: 'payment.succeeded',
+      data: {
+        paymentIntentId: 'payment-1',
+        providerReference: 'provider-1',
+        amountCents: 4999,
+        currency: 'ZAR',
+      },
+    }));
+    const tx = {
+      providerWebhookEvent: {
+        create: jest.fn().mockResolvedValue({ id: 'event-1' }),
+        update: jest.fn(),
+      },
+      paymentAttempt: { findUnique: jest.fn().mockResolvedValue(null) },
+      paymentIntent: {
+        findUnique: jest.fn().mockResolvedValue({
+          id: 'payment-1',
+          jobId: 'job-1',
+          provider: 'stitch',
+          providerReference: null,
+          status: 'PROCESSING',
+          amountCents: 5000,
+          currency: 'ZAR',
+          job: {
+            clientId: 'client-1',
+            quotes: [{ id: 'quote-1', proId: 'pro-1', amountCents: 5000, currency: 'ZAR', status: 'ACCEPTED' }],
+          },
+          attempts: [],
+        }),
+      },
+    };
+    const prisma = {
+      $transaction: jest.fn((callback: (client: any) => unknown) => callback(tx)),
+      providerWebhookEvent: { findUnique: jest.fn() },
+    } as any;
+    const service = new PaymentsService(
+      prisma,
+      {} as any,
+      { get: (key: string, fallback?: string) => key === 'PAYMENT_WEBHOOK_SECRET' ? secret : fallback } as any,
+      { enqueueNotification: jest.fn() } as any,
+    );
+
+    await expect(service.handleProviderWebhook(raw, sign(raw))).rejects.toBeInstanceOf(ConflictException);
+    expect(tx.paymentIntent.findUnique).toHaveBeenCalledTimes(1);
+    expect(tx.providerWebhookEvent.update).not.toHaveBeenCalled();
   });
 });
