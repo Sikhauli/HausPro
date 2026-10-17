@@ -14,7 +14,7 @@ function isRetryable(error) {
  * A singleton promise prevents overlapping NetInfo/AppState triggers from
  * sending the same queued action concurrently.
  */
-export function syncPendingQueue(ownerId, { retryFailed = false } = {}) {
+export function syncPendingQueue(ownerId, { retryFailed = false, shouldContinue = () => true } = {}) {
   if (!ownerId) return Promise.resolve({ processed: 0, remaining: 0 });
   if (syncPromise) return syncPromise;
 
@@ -23,6 +23,8 @@ export function syncPendingQueue(ownerId, { retryFailed = false } = {}) {
     const items = await queue.list();
 
     for (const item of items) {
+      if (!shouldContinue()) break;
+
       // Legacy queue entries without an owner are deliberately not replayed:
       // their original account cannot be proven after an app upgrade.
       if (!item.ownerId) {
@@ -43,6 +45,7 @@ export function syncPendingQueue(ownerId, { retryFailed = false } = {}) {
       }
 
       try {
+        if (!shouldContinue()) break;
         const payload = {
           ...item.payload,
           clientGeneratedUuid: item.payload?.clientGeneratedUuid || item.id,
