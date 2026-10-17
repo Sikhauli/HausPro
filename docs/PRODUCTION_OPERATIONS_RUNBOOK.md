@@ -16,6 +16,21 @@ Do not enable real-money processing or mark a release production-ready until all
 - [ ] On-call ownership, alert destinations, rollback artifact and incident contacts are documented.
 - [ ] Android/iOS release signing, privacy disclosures, permissions and store builds have been reviewed.
 
+## 1A. Staging migration workflow
+
+The repository includes `.github/workflows/staging-migrate.yml`. It is a manually triggered staging-only migration workflow; it does not deploy application code or target production.
+
+Before running it:
+
+1. Configure a GitHub Environment named `staging`.
+2. Add `STAGING_DATABASE_URL` scoped to that environment, pointing only to the staging database.
+3. Add `STAGING_HEALTH_URL` scoped to that environment, pointing to the staging API's `/api/health/ready` endpoint.
+4. Configure required reviewers for the staging environment if approval is required by your release policy.
+5. Take and verify a staging backup, then manually dispatch the workflow from the reviewed commit with both confirmation inputs enabled.
+6. Review the migration and readiness logs. A successful readiness response proves only that the endpoint returned ready; run business-flow smoke tests separately.
+
+Do not put production credentials in the staging environment. The workflow intentionally fails when required secrets are missing and will not run unless both backup and migration confirmations are checked.
+
 ## 2. Safe financial operation
 
 ### Unknown provider outcome
