@@ -25,6 +25,13 @@ export function syncPendingQueue(ownerId, { retryFailed = false } = {}) {
     for (const item of items) {
       // Legacy queue entries without an owner are deliberately not replayed:
       // their original account cannot be proven after an app upgrade.
+      if (!item.ownerId) {
+        await queue.update(item.id, {
+          status: 'failed',
+          lastError: 'This action was saved before account-safe sync was available. Review it and discard it if it is no longer needed.',
+        });
+        continue;
+      }
       if (item.ownerId !== ownerId || (item.status === 'failed' && !retryFailed)) continue;
 
       if (item.scope !== 'job.create') {
