@@ -173,6 +173,10 @@ export default function Jobs() {
           data={items}
           keyExtractor={(x) => String(x.id)}
           renderItem={renderItem}
+          initialNumToRender={8}
+          maxToRenderPerBatch={8}
+          updateCellsBatchingPeriod={50}
+          windowSize={7}
           contentContainerStyle={[
             styles.listContent,
             { paddingBottom: insets.bottom + 40 },
