@@ -1,4 +1,4 @@
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useRef } from 'react';
 import { View, Text, StyleSheet, ScrollView } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import * as WebBrowser from 'expo-web-browser';
@@ -19,10 +19,13 @@ export default function Checkout() {
   const insets = useSafeAreaInsets();
 
   const [loading, setLoading] = useState(false);
+  const paymentInFlight = useRef(false);
   const [status, setStatus] = useState({ kind: 'ready', text: 'Ready to pay' });
 
 
   const pay = useCallback(async () => {
+    if (paymentInFlight.current) return;
+    paymentInFlight.current = true;
     setLoading(true);
     setStatus({ kind: 'ready', text: 'Preparing…' });
     try {
@@ -65,6 +68,7 @@ export default function Checkout() {
         text: e?.userMessage || 'Payment could not start.',
       });
     } finally {
+      paymentInFlight.current = false;
       setLoading(false);
     }
   }, [jobId, quoteId, r]);
@@ -188,7 +192,7 @@ export default function Checkout() {
         <Button
           onPress={pay}
           loading={loading}
-          disabled={status.kind === 'success'}
+          disabled={loading || status.kind === 'success'}
           icon="arrow-forward"
         >
           Continue to Stitch

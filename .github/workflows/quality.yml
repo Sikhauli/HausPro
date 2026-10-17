@@ -1,0 +1,101 @@
+name: Enterprise quality gates
+
+on:
+  push:
+    branches: [main, "codex/phase1-phase2-enterprise-hardening"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: quality-${{ github.workflow }}-${{ github.ref_name }}
+  cancel-in-progress: true
+
+jobs:
+  repair-mobile-lockfile:
+    name: Synchronize Expo SDK lockfile
+    if: ${{ github.ref_name == 'codex/phase1-phase2-enterprise-hardening' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+          token: ${{ secrets.GITHUB_TOKEN }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Regenerate mobile lockfile
+        working-directory: mobile
+        run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+      - name: Commit synchronized mobile lockfile
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git diff --quiet -- mobile/package-lock.json; then
+            echo "Mobile lockfile is already synchronized."
+            exit 0
+          fi
+          git add mobile/package-lock.json
+          git commit -m "chore: synchronize Expo SDK lockfile"
+          git push origin "HEAD:${GITHUB_REF_NAME}"
+
+  api:
+    name: API schema, build and unit tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: api
+    env:
+      NODE_ENV: test
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/hauspro_test?schema=public
+      JWT_SECRET: test-only-secret-at-least-32-characters-long
+      BANK_ENCRYPTION_KEY: test-only-bank-encryption-key-32chars
+      UPLOAD_SIGNING_SECRET: test-only-upload-signing-secret-32-characters
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.head_ref || github.ref_name }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: api/package-lock.json
+      - name: Install API dependencies from lockfile
+        run: npm ci
+      - name: Validate Prisma schema
+        run: npx prisma validate
+      - name: Generate Prisma client
+        run: npx prisma generate
+      - name: Build API
+        run: npm run build
+      - name: Run unit tests
+        run: npm test -- --runInBand
+
+  mobile:
+    needs: [repair-mobile-lockfile]
+    if: ${{ always() && (needs.repair-mobile-lockfile.result == 'success' || needs.repair-mobile-lockfile.result == 'skipped') }}
+    name: Mobile typecheck, Expo compatibility and lint
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.head_ref || github.ref_name }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+      - name: Install mobile dependencies from lockfile
+        run: npm ci
+      - name: Check Expo dependency compatibility
+        run: npx expo install --check
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Lint
+        run: npm run lint

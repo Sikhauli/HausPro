@@ -8,6 +8,7 @@ describe('EscrowService proof and confirmation safety', () => {
   const deliveryStub = {
     generateOtp: jest.fn().mockReturnValue('123456'),
     sendEmail: jest.fn().mockResolvedValue({ delivered: true }),
+    enqueueNotification: jest.fn().mockResolvedValue({ id: 'notification-1' }),
   } as unknown as DeliveryService;
   
   it('rejects device-local file URIs instead of persisting unusable evidence', async () => {
@@ -33,6 +34,7 @@ describe('EscrowService proof and confirmation safety', () => {
         updateMany: jest.fn().mockResolvedValue({ count: 1 }),
         findUniqueOrThrow: jest.fn().mockResolvedValue({ ...escrow, status: EscrowStatus.CONFIRMED, proofs: [] }),
       },
+      chat: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
       job: { update: jest.fn().mockResolvedValue({ id: 'job-1', status: JobStatus.COMPLETED }) },
       auditEvent: { create: jest.fn().mockResolvedValue({ id: 'audit-1' }) },
     };

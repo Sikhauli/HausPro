@@ -27,12 +27,14 @@ export default function PaymentPending() {
   const [errorMsg, setErrorMsg] = useState('');
   const startedAtRef = useRef(Date.now());
   const stoppedRef = useRef(false);
+  const checkInFlightRef = useRef(false);
   const appStateRef = useRef(AppState.currentState);
 
   const stop = useCallback(() => { stoppedRef.current = true; }, []);
 
   const checkOnce = useCallback(async () => {
-    if (stoppedRef.current || !paymentId) return null;
+    if (stoppedRef.current || !paymentId || checkInFlightRef.current) return null;
+    checkInFlightRef.current = true;
     try {
       const res = await API.payments.get(paymentId);
       const status = String(res?.data?.status || '').toUpperCase();
@@ -60,8 +62,10 @@ export default function PaymentPending() {
       }
       return effective || 'PENDING';
     } catch (e) {
-      // Silent — retry on next tick
+      // Retry transient network failures on the next scheduled tick.
       return null;
+    } finally {
+      checkInFlightRef.current = false;
     }
   }, [paymentId, jobId, r, stop]);
 

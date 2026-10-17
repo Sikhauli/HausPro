@@ -52,7 +52,7 @@ export const API = {
     acceptQuote: async (payload) => ({ data: await typedApi.jobs.acceptQuote(payload.p_job_id,payload.p_quote_id,payload.expectedAmountCents) }),
     cancel: async ({jobId,reason}) => ({data:await typedApi.jobs.cancel(jobId,reason)}),
   },
-  payments: { create: async (payload) => ({ data: await typedApi.payments.create(payload.jobId,payload.quoteId) }), getIntent: async (id) => ({data:await typedApi.payments.get(id)}), mockConfirm: async(id)=>({data:await typedApi.payments.mockConfirm(id)}) },
+  payments: { create: async (payload) => ({ data: await typedApi.payments.create(payload.jobId,payload.quoteId) }), get: async (id) => ({ data: await typedApi.payments.get(id) }), getIntent: async (id) => ({ data: await typedApi.payments.get(id) }), mockConfirm: async(id)=>({data:await typedApi.payments.mockConfirm(id)}) },
   escrow: {
     get: async(id)=>({data:await typedApi.escrow.get(id)}),
     uploadProofPhoto: async (jobId, uri, mimeType) => {
