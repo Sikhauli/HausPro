@@ -73,3 +73,25 @@ describe('JobsService lifecycle controls', () => {
   });
 
 });
+
+
+describe('JobsService authorization', () => {
+  it('does not allow a client to read another client’s job', async () => {
+    const prisma = {
+      job: {
+        findUnique: jest.fn().mockResolvedValue({
+          id: 'job-1',
+          clientId: 'owner-client',
+          status: JobStatus.OPEN,
+          quotes: [],
+          escrow: null,
+          paymentIntent: null,
+        }),
+      },
+    } as any;
+    const service = new JobsService(prisma, {} as any);
+
+    await expect(service.get('different-client', Role.CLIENT, 'job-1'))
+      .rejects.toBeInstanceOf(ForbiddenException);
+  });
+});
