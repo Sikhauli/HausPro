@@ -129,7 +129,7 @@ describe('PaymentsService webhook idempotency and reconciliation', () => {
         create: jest.fn().mockResolvedValue({ id: 'event-1' }),
         update: jest.fn(),
       },
-      paymentAttempt: { findUnique: jest.fn().mockResolvedValue(null) },
+      paymentAttempt: { findUnique: jest.fn().mockResolvedValue(null), findFirst: jest.fn().mockResolvedValue(null) },
       paymentIntent: {
         findUnique: jest.fn().mockResolvedValue({
           id: 'payment-1',
