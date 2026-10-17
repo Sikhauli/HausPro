@@ -466,11 +466,21 @@ export class PayoutService {
   @Cron('*/5 * * * *')
   async reconcileSubmittedRefunds() {
     if (this.config.get<string>('STITCH_MODE') !== 'real') return;
-    const stale = await this.prisma.refundTransfer.findMany({ where: { status: { in: ['SUBMITTED', 'PAUSED', 'NEEDS_REVIEW'] }, updatedAt: { lt: new Date(Date.now() - 60_000) } }, take: 25, orderBy: { updatedAt: 'asc' } });
+    const stale = await this.prisma.refundTransfer.findMany({ where: { status: { in: ['SUBMITTING', 'SUBMITTED', 'PAUSED', 'NEEDS_REVIEW'] }, updatedAt: { lt: new Date(Date.now() - 60_000) } }, take: 25, orderBy: { updatedAt: 'asc' } });
     for (const refund of stale) {
       try {
         const result = await this.stitch.getRefundByNonce(refund.nonce);
-        if (result) await this.handleProviderRefund({ providerReference: result.providerReference, nonce: refund.nonce, status: result.status });
+        if (result) {
+          await this.handleProviderRefund({ providerReference: result.providerReference, nonce: refund.nonce, status: result.status });
+        } else if (refund.status === 'SUBMITTING') {
+          // A missing lookup result is not proof that the provider did not accept a refund.
+          // Keep it out of automatic submission paths until reconciliation resolves the outcome.
+          await this.prisma.refundTransfer.updateMany({
+            where: { id: refund.id, status: 'SUBMITTING', updatedAt: { lt: new Date(Date.now() - 60_000) } },
+            data: { status: 'NEEDS_REVIEW', failureReason: 'Refund submission outcome is unknown; provider lookup returned no refund. Do not resubmit until reconciled.' },
+          });
+          this.logger.error(`refund outcome unknown; manual reconciliation required refund=${refund.id}`);
+        }
       } catch { this.logger.warn(`refund reconciliation deferred refund=${refund.id}`); }
     }
   }
