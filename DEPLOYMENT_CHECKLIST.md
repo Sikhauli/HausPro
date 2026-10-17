@@ -68,3 +68,15 @@
 - The UI/queue hardening work is in the draft Phase 1/2 pull request and has not been merged into `main`.
 
 **Important:** green unit/build checks are not production acceptance. Staging database migrations, real Stitch sandbox/payment webhook tests, payout/refund reconciliation, malware scanning, real notification delivery, backup/restore drills, and physical-device end-to-end tests are still required before launch.
+
+
+## Phase 3 — financial operations hardening
+
+- [ ] Confirm ambiguous payout submission timeouts remain in NEEDS_REVIEW and are never automatically resubmitted.
+- [ ] Confirm ambiguous refund submission timeouts remain in NEEDS_REVIEW and are never automatically resubmitted.
+- [ ] Run regression tests for stale SUBMITTING payout/refund recovery and provider event ID payload-hash conflicts.
+- [ ] In Stitch sandbox, verify nonce lookup behavior, eventual consistency, webhook event IDs, signed payloads, payout state transitions, refund state transitions, and provider reversal events.
+- [ ] Configure an alert for any financial transfer in NEEDS_REVIEW / SETTLED_REVIEW beyond the agreed SLA.
+- [ ] Reconcile all existing ambiguous/in-flight records created before this release before enabling payout workers.
+- [ ] Have finance approve the unknown-outcome runbook and the manual retry approval process.
+- [ ] Complete and sign off docs/PRODUCTION_OPERATIONS_RUNBOOK.md for the target production environment.
