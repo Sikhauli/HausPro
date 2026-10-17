@@ -22,13 +22,15 @@ export default function Queue() {
   const { online } = useNetwork();
 
   const [items, setItems] = useState([]);
+  const [unassignedCount, setUnassignedCount] = useState(0);
   const [loading, setLoading] = useState(true);
   const [clearing, setClearing] = useState(false);
 
   const refresh = useCallback(async () => {
     try {
       const list = await queue.list();
-      setItems(user?.id ? (list || []).filter((item) => item.ownerId === user.id || !item.ownerId) : []);
+      setUnassignedCount((list || []).filter((item) => !item.ownerId).length);
+      setItems(user?.id ? (list || []).filter((item) => item.ownerId === user.id) : []);
     } finally {
       setLoading(false);
     }
@@ -127,6 +129,15 @@ export default function Queue() {
           >
             {online ? 'Sync now' : 'Connect to sync'}
           </Button>
+        )}
+
+        {unassignedCount > 0 && (
+          <View style={[styles.info, { backgroundColor: withAlpha(C.warning, 0.08), borderColor: withAlpha(C.warning, 0.25), borderRadius: radius.md }]}>
+            <Ionicons name="shield-checkmark-outline" size={15} color={C.warning} />
+            <Text style={[styles.infoText, { color: C.warning }]}>
+              {unassignedCount} older queued {unassignedCount === 1 ? 'action is' : 'actions are'} hidden because the original account cannot be verified. They will not be replayed automatically.
+            </Text>
+          </View>
         )}
 
         {/* ── Loading ── */}
