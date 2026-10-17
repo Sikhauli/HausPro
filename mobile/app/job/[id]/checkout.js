@@ -18,7 +18,8 @@ export default function Checkout() {
   const { colors: C, radius } = useAppTheme();
   const insets = useSafeAreaInsets();
 
-  const [loading, setLoading] = useState(false);\n  const paymentInFlight = useRef(false);
+  const [loading, setLoading] = useState(false);
+  const paymentInFlight = useRef(false);
   const [status, setStatus] = useState({ kind: 'ready', text: 'Ready to pay' });
 
 
