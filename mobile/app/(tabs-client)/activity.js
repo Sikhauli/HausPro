@@ -7,6 +7,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import AppHeader from '../../src/components/AppHeader';
+import ListSkeleton from '../../src/components/ui/ListSkeleton';
 import { useAppTheme } from '../../src/theme/ThemeProvider';
 import { useAsync } from '../../src/hooks/useAsync';
 import { API } from '../../src/lib/api';
@@ -41,12 +42,7 @@ export default function Activity() {
       <AppHeader title="Activity" subtitle="Auditable timeline" />
 
       {loading && !refreshing ? (
-        <Center C={C}>
-          <ActivityIndicator color={C.primary} />
-          <Text style={[styles.centerText, { color: C.muted }]}>
-            Loading activity…
-          </Text>
-        </Center>
+        <ListSkeleton rows={3} variant="timeline" />
       ) : error ? (
         <Center C={C}>
           <Ionicons name="cloud-offline-outline" size={28} color={C.muted} />
