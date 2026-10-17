@@ -85,3 +85,44 @@ describe('PayoutService ambiguous refund submission recovery', () => {
     }));
   });
 });
+
+
+describe('PayoutService webhook event integrity', () => {
+  it('rejects reuse of a processed provider event ID with a different payload hash', async () => {
+    const auditCreate = jest.fn().mockResolvedValue({});
+    const prisma = {
+      providerWebhookEvent: {
+        findUnique: jest.fn().mockResolvedValue({
+          id: 'event-record-1',
+          provider: 'stitch',
+          eventId: 'svix-event-1',
+          eventType: 'disbursement',
+          payloadHash: 'a'.repeat(64),
+          status: 'PROCESSED',
+          updatedAt: new Date(),
+        }),
+      },
+      auditEvent: { create: auditCreate },
+    } as any;
+    const service = new PayoutService(
+      prisma, {} as any, {} as any,
+      { get: (_key: string, fallback?: string) => fallback } as any,
+      {} as any,
+    );
+
+    await expect(service.handleVerifiedStitchWebhook({
+      eventId: 'svix-event-1',
+      eventType: 'disbursement',
+      payloadHash: 'b'.repeat(64),
+      providerReference: 'provider-transfer-1',
+      status: 'DisbursementCompleted',
+    })).rejects.toThrow(/different payload/);
+
+    expect(auditCreate).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({
+        action: 'STITCH_WEBHOOK_EVENT_ID_PAYLOAD_MISMATCH',
+        resourceId: 'svix-event-1',
+      }),
+    }));
+  });
+});
