@@ -60,3 +60,28 @@ describe('PayoutService ambiguous provider submission recovery', () => {
     }));
   });
 });
+
+
+describe('PayoutService ambiguous refund submission recovery', () => {
+  it('quarantines a stale refund submission when provider lookup is inconclusive', async () => {
+    const refund = { id: 'refund-1', nonce: 'hauspro-refund-stable-nonce', status: 'SUBMITTING' };
+    const updateMany = jest.fn().mockResolvedValue({ count: 1 });
+    const prisma = { refundTransfer: { findMany: jest.fn().mockResolvedValue([refund]), updateMany } } as any;
+    const stitch = { getRefundByNonce: jest.fn().mockResolvedValue(null) } as any;
+    const config = { get: (key: string, fallback?: string) =>
+      key === 'STITCH_MODE' ? 'real' : fallback,
+    } as any;
+    const service = new PayoutService(prisma, {} as any, stitch, config, {} as any);
+
+    await service.reconcileSubmittedRefunds();
+
+    expect(stitch.getRefundByNonce).toHaveBeenCalledWith(refund.nonce);
+    expect(updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ id: refund.id, status: 'SUBMITTING' }),
+      data: expect.objectContaining({
+        status: 'NEEDS_REVIEW',
+        failureReason: expect.stringContaining('Do not resubmit'),
+      }),
+    }));
+  });
+});
