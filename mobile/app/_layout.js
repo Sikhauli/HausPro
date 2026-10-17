@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { View, Platform } from 'react-native';
+import { View, Platform, AppState } from 'react-native';
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import * as SplashScreen from 'expo-splash-screen';
@@ -14,6 +14,8 @@ import { ThemeProvider, useAppTheme } from '../src/theme/ThemeProvider';
 import { NetworkProvider } from '../src/providers/NetworkProvider';
 import { AuthProvider } from '../src/providers/AuthProvider';
 import { QueryProvider } from '../src/core/query/QueryProvider';
+import { useNetwork } from '../src/providers/NetworkProvider';
+import { syncPendingQueue } from '../src/lib/queueSync';
 
 SplashScreen.preventAutoHideAsync().catch(() => {});
 
@@ -24,6 +26,26 @@ SplashScreen.preventAutoHideAsync().catch(() => {});
 function RootNavigator() {
   const { colors: C, mode } = useAppTheme();
   const { authenticated, user } = useAuth();
+  const { online } = useNetwork();
+
+  useEffect(() => {
+    if (!authenticated || !user?.id || !online) return undefined;
+    let cancelled = false;
+    const sync = () => {
+      if (cancelled) return;
+      void syncPendingQueue(user.id, { shouldContinue: () => !cancelled }).catch((error) => {
+        if (__DEV__) console.warn('Queued action sync deferred:', error?.message || 'sync failed');
+      });
+    };
+    sync();
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') sync();
+    });
+    return () => {
+      cancelled = true;
+      subscription.remove();
+    };
+  }, [authenticated, user?.id, online]);
 
   useEffect(() => {
     let cancelled = false;

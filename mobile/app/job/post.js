@@ -17,7 +17,7 @@ import { withAlpha } from '../../src/lib/color';
 
 export default function PostJob() {
   const router = useRouter();
-  const { profile } = useAuth();
+  const { user, profile } = useAuth();
   const { colors: C, radius } = useAppTheme();
   const insets = useSafeAreaInsets();
   const mutate = useMutationQueue();
@@ -32,7 +32,7 @@ export default function PostJob() {
   const descRef = useRef(null);
   const locationRef = useRef(null);
 
-  const clientId = profile?.id ?? profile?.userId ?? null;
+  const clientId = user?.id ?? profile?.id ?? profile?.userId ?? null;
 
   const titleValid = title.trim().length >= 3;
   const descValid = description.trim().length >= 10;
@@ -82,6 +82,7 @@ export default function PostJob() {
 
       const result = await mutate({
         scope: 'job.create',
+        ownerId: user?.id ?? profile?.userId ?? null,
         payload: {
           title: title.trim(),
           description: description.trim(),

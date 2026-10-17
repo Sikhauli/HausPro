@@ -13,6 +13,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import AppHeader from '../../src/components/AppHeader';
+import ListSkeleton from '../../src/components/ui/ListSkeleton';
 import { useAppTheme } from '../../src/theme/ThemeProvider';
 import { useAsync } from '../../src/hooks/useAsync';
 import { API } from '../../src/lib/api';
@@ -114,12 +115,7 @@ export default function Board() {
       </View>
 
       {loading && !refreshing ? (
-        <View style={styles.center}>
-          <ActivityIndicator color={C.primary} />
-          <Text style={[styles.centerText, { color: C.muted }]}>
-            Loading open jobs…
-          </Text>
-        </View>
+        <ListSkeleton rows={4} />
       ) : error ? (
         <View style={styles.center}>
           <View style={[styles.centerIcon, { backgroundColor: C.surfaceAlt }]}>
@@ -145,6 +141,10 @@ export default function Board() {
           data={items}
           keyExtractor={(x) => String(x.id)}
           renderItem={renderItem}
+          initialNumToRender={8}
+          maxToRenderPerBatch={8}
+          updateCellsBatchingPeriod={50}
+          windowSize={7}
           contentContainerStyle={[
             styles.listContent,
             { paddingBottom: insets.bottom + 100 },
