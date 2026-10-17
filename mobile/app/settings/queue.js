@@ -40,7 +40,7 @@ export default function Queue() {
     if (!online || !user?.id || clearing) return;
     setClearing(true);
     try {
-      await syncPendingQueue(user.id);
+      await syncPendingQueue(user.id, { retryFailed: true });
       await refresh();
     } finally {
       setClearing(false);
@@ -243,8 +243,14 @@ function QueueRow({ item, C, radius, isDark, onDiscard }) {
           </Text>
         </View>
 
-        <StatusPill tone="warning" label="Pending" />
+        <StatusPill tone={item.status === 'failed' ? 'danger' : 'warning'} label={item.status === 'failed' ? 'Failed' : 'Pending'} />
       </View>
+
+      {!!item.lastError && (
+        <Text style={{ color: item.status === 'failed' ? C.danger : C.muted, fontSize: 11.5, lineHeight: 16 }}>
+          {item.lastError}
+        </Text>
+      )}
 
       {/* Payload preview */}
       {!!item.payload && (
