@@ -1,4 +1,4 @@
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useRef } from 'react';
 import { View, Text, StyleSheet, ScrollView } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import * as WebBrowser from 'expo-web-browser';
@@ -18,7 +18,7 @@ export default function Checkout() {
   const { colors: C, radius } = useAppTheme();
   const insets = useSafeAreaInsets();
 
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(false);\n  const paymentInFlight = useRef(false);
   const [status, setStatus] = useState({ kind: 'ready', text: 'Ready to pay' });
 
 
@@ -188,7 +188,7 @@ export default function Checkout() {
         <Button
           onPress={pay}
           loading={loading}
-          disabled={status.kind === 'success'}
+          disabled={loading || status.kind === 'success'}
           icon="arrow-forward"
         >
           Continue to Stitch
