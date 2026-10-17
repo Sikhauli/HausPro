@@ -7,52 +7,17 @@ on:
     branches: [main, "codex/phase1-phase2-enterprise-hardening"]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 concurrency:
-  group: quality-${{ github.workflow }}-${{ github.ref }}
+  group: quality-${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
   cancel-in-progress: true
 
 jobs:
-  repair-lockfiles:
-    name: Synchronize npm lockfiles
-    if: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'push' && github.ref_name == 'codex/phase1-phase2-enterprise-hardening') }}
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.head_ref || github.ref_name }}
-          token: ${{ secrets.GITHUB_TOKEN }}
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - name: Regenerate API lockfile
-        working-directory: api
-        run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund
-      - name: Regenerate mobile lockfile
-        working-directory: mobile
-        run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund
-      - name: Commit synchronized lockfiles
-        env:
-          TARGET_BRANCH: ${{ github.head_ref || github.ref_name }}
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          if git diff --quiet -- api/package-lock.json mobile/package-lock.json; then
-            echo "Both lockfiles are already synchronized."
-            exit 0
-          fi
-          git add api/package-lock.json mobile/package-lock.json
-          git commit -m "chore: synchronize npm lockfiles"
-          git push origin "HEAD:${TARGET_BRANCH}"
-
   api:
     name: API schema, build and unit tests
-    needs: [repair-lockfiles]
-    if: ${{ always() && (needs.repair-lockfiles.result == 'success' || needs.repair-lockfiles.result == 'skipped') }}
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
     defaults:
       run:
         working-directory: api
@@ -71,7 +36,7 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: api/package-lock.json
-      - name: Install API dependencies
+      - name: Install API dependencies from lockfile
         run: npm ci
       - name: Validate Prisma schema
         run: npx prisma validate
@@ -83,12 +48,8 @@ jobs:
         run: npm test -- --runInBand
 
   mobile:
-    name: Mobile typecheck and lint
-    needs: [repair-lockfiles]
-    if: ${{ always() && (needs.repair-lockfiles.result == 'success' || needs.repair-lockfiles.result == 'skipped') }}
+    name: Mobile typecheck, Expo compatibility and lint
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
     defaults:
       run:
         working-directory: mobile
@@ -101,8 +62,10 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: mobile/package-lock.json
-      - name: Install mobile dependencies
+      - name: Install mobile dependencies from lockfile
         run: npm ci
+      - name: Check Expo dependency compatibility
+        run: npx expo install --check
       - name: Typecheck
         run: npm run typecheck
       - name: Lint
