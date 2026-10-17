@@ -28,11 +28,11 @@ export default function Queue() {
   const refresh = useCallback(async () => {
     try {
       const list = await queue.list();
-      setItems(list || []);
+      setItems(user?.id ? (list || []).filter((item) => item.ownerId === user.id || !item.ownerId) : []);
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [user?.id]);
 
   useEffect(() => { refresh(); }, [refresh]);
 
@@ -49,7 +49,7 @@ export default function Queue() {
 
   const discard = useCallback(async (id) => {
     await queue.remove(id);
-    refresh();
+    await refresh();
   }, [refresh]);
 
   const clearAll = useCallback(() => {
@@ -65,7 +65,7 @@ export default function Queue() {
           onPress: async () => {
             setClearing(true);
             try {
-              await queue.clear();
+              if (user?.id) await queue.clearForOwner(user.id);
               await refresh();
             } finally {
               setClearing(false);
@@ -74,7 +74,7 @@ export default function Queue() {
         },
       ],
     );
-  }, [items.length, refresh]);
+  }, [items.length, refresh, user?.id]);
 
   return (
     <View style={[styles.root, { backgroundColor: C.bg }]}>
@@ -112,7 +112,7 @@ export default function Queue() {
         >
           <Ionicons name="information-circle" size={15} color={C.info} />
           <Text style={[styles.infoText, { color: C.info }]}>
-            Only supported job-post actions replay automatically. Failed actions stay here so you can review or discard them.
+            Only actions saved by this account are shown. Supported job posts sync automatically; failed or older unassigned actions may need to be discarded.
           </Text>
         </View>
 
