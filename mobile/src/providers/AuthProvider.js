@@ -73,6 +73,9 @@ export function AuthProvider({ children }) {
       }
 
       const nextUser = normalizeUser(response?.data);
+      const previousUserId = userRef.current?.id ?? null;
+      const nextUserId = nextUser?.id ?? null;
+      if (previousUserId !== nextUserId) clearPrivateCache();
 
       setUser(nextUser);
       setStatus(nextUser ? 'authenticated' : 'unauthenticated');
@@ -85,6 +88,7 @@ export function AuthProvider({ children }) {
       }
 
       if (error?.status === 401 || error?.status === 403) {
+        clearPrivateCache();
         await secureSession.clear();
         setUser(null);
         setStatus('unauthenticated');
@@ -107,6 +111,7 @@ export function AuthProvider({ children }) {
     loadUser();
     const unsubscribe = onSessionExpired(() => {
       requestIdRef.current += 1;
+      clearPrivateCache();
       setUser(null);
       setStatus('unauthenticated');
     });
@@ -125,6 +130,9 @@ export function AuthProvider({ children }) {
   const signOut = useCallback(async () => {
     // Invalidate any pending / stale request first.
     requestIdRef.current += 1;
+    clearPrivateCache();
+    setUser(null);
+    setStatus('unauthenticated');
 
     try {
       if (user && ['ios', 'android'].includes(Platform.OS)) {
@@ -143,7 +151,8 @@ export function AuthProvider({ children }) {
         console.error('Logout failed:', error);
       }
     } finally {
-      // Always clear local auth state.
+      // Always clear local auth state, even if remote logout fails.
+      clearPrivateCache();
       setUser(null);
       setStatus('unauthenticated');
     }
