@@ -45,9 +45,11 @@ jobs:
           cache-dependency-path: api/package-lock.json
 
       - name: Validate required staging secrets
+        env:
+          HEALTH_URL: ${{ secrets.STAGING_HEALTH_URL }}
         run: |
           test -n "$DATABASE_URL" || { echo "STAGING_DATABASE_URL is not configured in the staging environment"; exit 1; }
-          test -n "${{ secrets.STAGING_HEALTH_URL }}" || { echo "STAGING_HEALTH_URL is not configured in the staging environment"; exit 1; }
+          test -n "$HEALTH_URL" || { echo "STAGING_HEALTH_URL is not configured in the staging environment"; exit 1; }
 
       - name: Install locked dependencies
         run: npm ci --no-audit --no-fund
