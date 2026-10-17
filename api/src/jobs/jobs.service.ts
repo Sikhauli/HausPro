@@ -166,22 +166,14 @@ export class JobsService {
     if (!job || job.status !== JobStatus.OPEN) throw new BadRequestException('Job is not open');
     if (job.clientId === proId) throw new BadRequestException('Client cannot quote own job');
   
-    // Verified clients may only receive quotes from verified professionals.
-    const clientVerification = await this.prisma.verification.findUnique({
-      where: { userId: job.clientId },
+    // Quotes create a financial commitment. Only verified professionals may
+    // submit offers, regardless of the client's verification status.
+    const proVerification = await this.prisma.verification.findUnique({
+      where: { userId: proId },
       select: { status: true },
     });
-  
-    if (clientVerification?.status === 'VERIFIED') {
-      const proVerification = await this.prisma.verification.findUnique({
-        where: { userId: proId },
-        select: { status: true },
-      });
-      if (proVerification?.status !== 'VERIFIED') {
-        throw new ForbiddenException(
-          'Only verified professionals can submit quotes for verified clients',
-        );
-      }
+    if (proVerification?.status !== 'VERIFIED') {
+      throw new ForbiddenException('Only verified professionals can submit quotes');
     }
   
     const amountCents = Number(d.amountCents);
