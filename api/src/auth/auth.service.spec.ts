@@ -5,6 +5,7 @@ import { AuthService } from './auth.service';
 import { DeliveryService } from '../delivery/delivery.service';
 import { AuthRepository } from './auth.repository';
 import { TokenService } from './tokens/token.service';
+import { RefreshTokenRepository } from './tokens/refresh-token.repository';
 import * as bcrypt from 'bcryptjs';
 
 describe('AuthService', () => {
@@ -18,7 +19,8 @@ describe('AuthService', () => {
         AuthService,
         { provide: DeliveryService, useValue: { generateOtp: jest.fn().mockReturnValue('123456'), sendEmail: jest.fn().mockResolvedValue({ delivered: true }) } },
         { provide: AuthRepository, useValue: { createUser: jest.fn(), findByIdentifier: jest.fn(), findById: jest.fn() } },
-        { provide: TokenService, useValue: { issueAccessToken: jest.fn().mockReturnValue('tok') } },
+        { provide: RefreshTokenRepository, useValue: { create: jest.fn().mockResolvedValue({ id: 'rt-1' }), findByHash: jest.fn(), consumeIfActive: jest.fn(), revokeFamily: jest.fn(), revokeAllForUser: jest.fn(), deleteExpired: jest.fn() } },
+        { provide: TokenService, useValue: { issueAccessToken: jest.fn().mockReturnValue('tok'), generateRefreshToken: jest.fn().mockReturnValue('refresh-token'), hashRefreshToken: jest.fn().mockImplementation((token: string) => `hash(${token})`), newFamilyId: jest.fn().mockReturnValue('fam-1'), refreshTtlMs: 30 * 24 * 60 * 60 * 1000 } },
       ],
     }).compile();
     svc = mod.get(AuthService);
