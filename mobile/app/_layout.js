@@ -67,7 +67,7 @@ function RootNavigator() {
       <Stack
         screenOptions={{
           headerShown: false,
-          animation: 'fade',
+          animation: 'default',
           // ✅ Paint each screen with the theme bg — no transparency
           contentStyle: { backgroundColor: C.bg },
           // Optional: fade feels calmer for auth flows
