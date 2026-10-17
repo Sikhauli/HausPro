@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   View, Text, StyleSheet, ScrollView, Pressable,
   ActivityIndicator, Alert,
@@ -11,29 +11,49 @@ import { Button, StatusPill } from '../../src/components/ui';
 import { useAppTheme } from '../../src/theme/ThemeProvider';
 import { withAlpha } from '../../src/lib/color';
 import { queue } from '../../src/lib/queue';
+import { useAuth } from '../../src/providers/AuthProvider';
+import { useNetwork } from '../../src/providers/NetworkProvider';
+import { syncPendingQueue } from '../../src/lib/queueSync';
 
 export default function Queue() {
   const { colors: C, radius, isDark } = useAppTheme();
   const insets = useSafeAreaInsets();
+  const { user } = useAuth();
+  const { online } = useNetwork();
+  const currentUserIdRef = useRef(user?.id);
+  currentUserIdRef.current = user?.id;
 
   const [items, setItems] = useState([]);
+  const [unassignedCount, setUnassignedCount] = useState(0);
   const [loading, setLoading] = useState(true);
   const [clearing, setClearing] = useState(false);
 
   const refresh = useCallback(async () => {
     try {
       const list = await queue.list();
-      setItems(list || []);
+      setUnassignedCount((list || []).filter((item) => !item.ownerId).length);
+      setItems(user?.id ? (list || []).filter((item) => item.ownerId === user.id) : []);
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [user?.id]);
 
   useEffect(() => { refresh(); }, [refresh]);
 
+  const syncNow = useCallback(async () => {
+    if (!online || !user?.id || clearing) return;
+    setClearing(true);
+    try {
+      await syncPendingQueue(user.id, { retryFailed: true, shouldContinue: () => currentUserIdRef.current === user.id });
+      await refresh();
+    } finally {
+      setClearing(false);
+    }
+  }, [online, user?.id, clearing, refresh]);
+
   const discard = useCallback(async (id) => {
     await queue.remove(id);
-    refresh();
+    await refresh();
   }, [refresh]);
 
   const clearAll = useCallback(() => {
@@ -49,7 +69,7 @@ export default function Queue() {
           onPress: async () => {
             setClearing(true);
             try {
-              await queue.clear();
+              if (user?.id) await queue.clearForOwner(user.id);
               await refresh();
             } finally {
               setClearing(false);
@@ -58,7 +78,7 @@ export default function Queue() {
         },
       ],
     );
-  }, [items.length, refresh]);
+  }, [items.length, refresh, user?.id]);
 
   return (
     <View style={[styles.root, { backgroundColor: C.bg }]}>
@@ -79,8 +99,7 @@ export default function Queue() {
               : `${items.length} pending ${items.length === 1 ? 'action' : 'actions'}`}
           </Text>
           <Text style={[styles.subtitle, { color: C.muted }]}>
-            Queued actions survive restarts and replay automatically when
-            you’re back online.
+            Job posts sync automatically when you’re online and signed into the same account. Older or unsupported actions may need to be discarded.
           </Text>
         </View>
 
@@ -97,10 +116,31 @@ export default function Queue() {
         >
           <Ionicons name="information-circle" size={15} color={C.info} />
           <Text style={[styles.infoText, { color: C.info }]}>
-            The replay worker runs in the background. Nothing is lost if you
-            close the app.
+            Only actions saved by this account are shown. Supported job posts sync automatically; failed or older unassigned actions may need to be discarded.
           </Text>
         </View>
+
+        {items.length > 0 && (
+          <Button
+            onPress={syncNow}
+            loading={clearing}
+            disabled={!online || !user?.id}
+            variant="outline"
+            icon="sync-outline"
+            style={{ marginBottom: 16 }}
+          >
+            {online ? 'Sync now' : 'Connect to sync'}
+          </Button>
+        )}
+
+        {unassignedCount > 0 && (
+          <View style={[styles.info, { backgroundColor: withAlpha(C.warning, 0.08), borderColor: withAlpha(C.warning, 0.25), borderRadius: radius.md }]}>
+            <Ionicons name="shield-checkmark-outline" size={15} color={C.warning} />
+            <Text style={[styles.infoText, { color: C.warning }]}>
+              {unassignedCount} older queued {unassignedCount === 1 ? 'action is' : 'actions are'} hidden because the original account cannot be verified. They will not be replayed automatically.
+            </Text>
+          </View>
+        )}
 
         {/* ── Loading ── */}
         {loading ? (
@@ -216,8 +256,14 @@ function QueueRow({ item, C, radius, isDark, onDiscard }) {
           </Text>
         </View>
 
-        <StatusPill tone="warning" label="Pending" />
+        <StatusPill tone={item.status === 'failed' ? 'danger' : 'warning'} label={item.status === 'failed' ? 'Failed' : 'Pending'} />
       </View>
+
+      {!!item.lastError && (
+        <Text style={{ color: item.status === 'failed' ? C.danger : C.muted, fontSize: 11.5, lineHeight: 16 }}>
+          {item.lastError}
+        </Text>
+      )}
 
       {/* Payload preview */}
       {!!item.payload && (

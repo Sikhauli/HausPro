@@ -1,5 +1,5 @@
 import { ConflictException, ForbiddenException } from '@nestjs/common';
-import { JobStatus, PaymentStatus } from '@prisma/client';
+import { JobStatus, PaymentStatus, Role } from '@prisma/client';
 import { JobsService } from './jobs.service';
 
 describe('JobsService lifecycle controls', () => {
@@ -35,7 +35,7 @@ describe('JobsService lifecycle controls', () => {
   it('requires a verified professional before accepting a quote', async () => {
     const prisma = {
       job: { findUnique: jest.fn().mockResolvedValue({ id: 'job-1', clientId: 'client-1', status: JobStatus.OPEN }) },
-      verification: { findUnique: jest.fn().mockResolvedValue({ status: 'PENDING_REVIEW' }) },
+      verification: { findUnique: jest.fn().mockResolvedValueOnce({ status: 'VERIFIED' }).mockResolvedValueOnce({ status: 'PENDING_REVIEW' }) },
       quote: { upsert: jest.fn() },
     } as any;
     const service = new JobsService(prisma, {} as any);
@@ -72,4 +72,26 @@ describe('JobsService lifecycle controls', () => {
     expect(tx.quote.create).toHaveBeenCalledTimes(1);
   });
 
+});
+
+
+describe('JobsService authorization', () => {
+  it('does not allow a client to read another client’s job', async () => {
+    const prisma = {
+      job: {
+        findUnique: jest.fn().mockResolvedValue({
+          id: 'job-1',
+          clientId: 'owner-client',
+          status: JobStatus.OPEN,
+          quotes: [],
+          escrow: null,
+          paymentIntent: null,
+        }),
+      },
+    } as any;
+    const service = new JobsService(prisma, {} as any);
+
+    await expect(service.get('different-client', Role.CLIENT, 'job-1'))
+      .rejects.toBeInstanceOf(ForbiddenException);
+  });
 });

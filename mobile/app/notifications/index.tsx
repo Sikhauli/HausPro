@@ -10,7 +10,7 @@ export default function NotificationsScreen() {
   const router = useRouter();
   const theme = useTheme();
   const qc = useQueryClient();
-  const q = useQuery({ queryKey: queryKeys.notifications(), queryFn: typedApi.notifications.list });
+  const q = useQuery({ queryKey: queryKeys.notifications(), queryFn: () => typedApi.notifications.list() });
   const read = useMutation({ mutationFn: typedApi.notifications.read, onSuccess: () => qc.invalidateQueries({queryKey:queryKeys.notifications()}) });
   const data = q.data?.items ?? [];
   return <View style={{flex:1,backgroundColor:theme.bg,padding:16}}>

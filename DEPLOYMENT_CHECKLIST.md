@@ -34,8 +34,8 @@
 - [ ] Configure and test actual notification delivery providers before promising push/email/SMS delivery.
 
 ## Enterprise-priority pass
-- [ ] Generate and commit `api/package-lock.json` in an environment with package registry access.
-- [ ] Run `npx prisma validate`, `npx prisma generate`, `npm run build`, and `npm test` after installing API dependencies.
+- [x] Regenerate and commit `api/package-lock.json` in CI with package registry access (2026-10-17).
+- [x] CI passed `npx prisma validate`, `npx prisma generate`, `npm run build`, and `npm test` (14 suites, 47 tests) on 2026-10-17.
 - [ ] Apply migration `20261012180000_financial_ledger_webhooks` in staging after backup and schema review.
 - [ ] Set a distinct `UPLOAD_SIGNING_SECRET` of at least 32 characters in production; confirm direct unsigned `/uploads/:filename` requests fail and signed links expire.
 - [ ] Configure `PAYMENT_WEBHOOK_SECRET`; validate canonical HMAC event signature, duplicate delivery, altered-payload event ID reuse, payment amount/currency mismatch, and out-of-order success/failure events.
@@ -44,7 +44,7 @@
 - [ ] Verify ledger debits and credits balance by currency and compare ledger totals against provider settlement reports.
 - [ ] Verify quote acceptance concurrency, verified-pro quote gate, dispute race handling, and proof submission/review with both roles.
 - [ ] Verify a user can only list/revoke their own session families and revoked refresh tokens cannot refresh.
-- [ ] Run mobile `npm ci && npm run typecheck`; test the admin ledger, verification previews and active-session screen on device.
+- [x] CI passed mobile `npm ci` and `npm run typecheck` on 2026-10-17. Physical-device smoke tests for the admin ledger, verification previews and active-session screen remain outstanding.
 
 - [ ] Set distinct `BANK_ENCRYPTION_KEY` and document key rotation/re-encryption procedures before enabling payout integration.
 
@@ -57,3 +57,14 @@
 - [ ] Test the 48-hour proof-review policy and 72-hour post-confirmation release window against product/legal requirements.
 - [ ] Verify a bank-account change requires password re-authentication, notifies old contacts, and blocks payouts for 72 hours.
 - [ ] Exercise webhook replay, late payment after cancellation, payment retry, failed payout reconciliation, and concurrent quote submissions in staging.
+
+
+## Latest automated verification — 2026-10-17
+
+- Workflow: [Quality gates](https://github.com/Sikhauli/HausPro/actions/runs/39007072102)
+- Commit: `2ec0f31a96c5d004ab6c16742275c5b6b5d86594`
+- API: Prisma validation, Prisma Client generation, Nest build, and all 47 Jest tests passed.
+- Mobile: dependency installation and TypeScript typecheck passed.
+- The UI/queue hardening work is in the draft Phase 1/2 pull request and has not been merged into `main`.
+
+**Important:** green unit/build checks are not production acceptance. Staging database migrations, real Stitch sandbox/payment webhook tests, payout/refund reconciliation, malware scanning, real notification delivery, backup/restore drills, and physical-device end-to-end tests are still required before launch.
