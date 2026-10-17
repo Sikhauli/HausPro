@@ -1,5 +1,5 @@
 import { ConflictException, ForbiddenException } from '@nestjs/common';
-import { JobStatus, PaymentStatus } from '@prisma/client';
+import { JobStatus, PaymentStatus, Role } from '@prisma/client';
 import { JobsService } from './jobs.service';
 
 describe('JobsService lifecycle controls', () => {
