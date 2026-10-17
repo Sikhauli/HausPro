@@ -11,10 +11,15 @@ import { Button, StatusPill } from '../../src/components/ui';
 import { useAppTheme } from '../../src/theme/ThemeProvider';
 import { withAlpha } from '../../src/lib/color';
 import { queue } from '../../src/lib/queue';
+import { useAuth } from '../../src/providers/AuthProvider';
+import { useNetwork } from '../../src/providers/NetworkProvider';
+import { syncPendingQueue } from '../../src/lib/queueSync';
 
 export default function Queue() {
   const { colors: C, radius, isDark } = useAppTheme();
   const insets = useSafeAreaInsets();
+  const { user } = useAuth();
+  const { online } = useNetwork();
 
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -30,6 +35,17 @@ export default function Queue() {
   }, []);
 
   useEffect(() => { refresh(); }, [refresh]);
+
+  const syncNow = useCallback(async () => {
+    if (!online || !user?.id || clearing) return;
+    setClearing(true);
+    try {
+      await syncPendingQueue(user.id);
+      await refresh();
+    } finally {
+      setClearing(false);
+    }
+  }, [online, user?.id, clearing, refresh]);
 
   const discard = useCallback(async (id) => {
     await queue.remove(id);
@@ -79,8 +95,7 @@ export default function Queue() {
               : `${items.length} pending ${items.length === 1 ? 'action' : 'actions'}`}
           </Text>
           <Text style={[styles.subtitle, { color: C.muted }]}>
-            Queued actions survive restarts and replay automatically when
-            you’re back online.
+            Job posts sync automatically when you’re online and signed into the same account. Older or unsupported actions may need to be discarded.
           </Text>
         </View>
 
@@ -97,10 +112,22 @@ export default function Queue() {
         >
           <Ionicons name="information-circle" size={15} color={C.info} />
           <Text style={[styles.infoText, { color: C.info }]}>
-            The replay worker runs in the background. Nothing is lost if you
-            close the app.
+            Only supported job-post actions replay automatically. Failed actions stay here so you can review or discard them.
           </Text>
         </View>
+
+        {items.length > 0 && (
+          <Button
+            onPress={syncNow}
+            loading={clearing}
+            disabled={!online || !user?.id}
+            variant="outline"
+            icon="sync-outline"
+            style={{ marginBottom: 16 }}
+          >
+            {online ? 'Sync now' : 'Connect to sync'}
+          </Button>
+        )}
 
         {/* ── Loading ── */}
         {loading ? (
