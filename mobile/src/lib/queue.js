@@ -65,4 +65,9 @@ export const queue = {
   async clear() {
     await write([]);
   },
+
+  async clearForOwner(ownerId) {
+    if (!ownerId) throw new Error('An authenticated account is required to clear queued actions.');
+    await write((await read()).filter((item) => item.ownerId !== ownerId));
+  },
 };
