@@ -26,7 +26,8 @@ export default function PaymentPending() {
   const [attempts, setAttempts] = useState(0);
   const [errorMsg, setErrorMsg] = useState('');
   const startedAtRef = useRef(Date.now());
-  const stoppedRef = useRef(false);\n  const checkInFlightRef = useRef(false);
+  const stoppedRef = useRef(false);
+  const checkInFlightRef = useRef(false);
   const appStateRef = useRef(AppState.currentState);
 
   const stop = useCallback(() => { stoppedRef.current = true; }, []);
