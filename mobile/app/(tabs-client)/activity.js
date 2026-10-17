@@ -74,6 +74,10 @@ export default function Activity() {
             { paddingBottom: insets.bottom + 40 },
           ]}
           showsVerticalScrollIndicator={false}
+          initialNumToRender={6}
+          maxToRenderPerBatch={6}
+          updateCellsBatchingPeriod={50}
+          windowSize={7}
           renderItem={({ item: group }) => (
             <View style={styles.group}>
               <Text style={[styles.groupLabel, { color: C.muted }]}>
