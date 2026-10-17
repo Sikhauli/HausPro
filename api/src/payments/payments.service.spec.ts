@@ -7,7 +7,7 @@ describe('PaymentsService webhook controls', () => {
   const config = { get: (key: string, fallback?: string) => key === 'PAYMENT_WEBHOOK_SECRET' ? secret : fallback } as any;
   const prisma = { $transaction: jest.fn(), providerWebhookEvent: { findUnique: jest.fn() } } as any;
   const delivery = { enqueueNotification: jest.fn() };
-  const service = new PaymentsService(prisma, {} as any, authorizationConfig, authorizationDelivery);
+  const service = new PaymentsService(prisma, {} as any, config, delivery as any);
 
   it('rejects invalid webhook signatures before touching the database', async () => {
     const raw = Buffer.from(JSON.stringify({ eventId: 'evt-1', type: 'payment.succeeded', data: {} }));
@@ -51,7 +51,7 @@ describe('PaymentsService authorization', () => {
       },
       paymentIntent: { findUnique: jest.fn() },
     } as any;
-    const service = new PaymentsService(prisma, {} as any, config, delivery as any);
+    const service = new PaymentsService(prisma, {} as any, authorizationConfig, authorizationDelivery);
 
     await expect(service.create('different-user', { jobId: 'job-1', quoteId: 'quote-1' }))
       .rejects.toBeInstanceOf(NotFoundException);
@@ -71,7 +71,7 @@ describe('PaymentsService authorization', () => {
       },
       paymentIntent: { findUnique: jest.fn() },
     } as any;
-    const service = new PaymentsService(prisma, {} as any, config, delivery as any);
+    const service = new PaymentsService(prisma, {} as any, authorizationConfig, authorizationDelivery);
 
     await expect(service.create('client-1', { jobId: 'job-1', quoteId: 'quote-1' }))
       .rejects.toBeInstanceOf(BadRequestException);
