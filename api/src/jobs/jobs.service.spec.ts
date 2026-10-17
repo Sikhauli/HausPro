@@ -35,7 +35,7 @@ describe('JobsService lifecycle controls', () => {
   it('requires a verified professional before accepting a quote', async () => {
     const prisma = {
       job: { findUnique: jest.fn().mockResolvedValue({ id: 'job-1', clientId: 'client-1', status: JobStatus.OPEN }) },
-      verification: { findUnique: jest.fn().mockResolvedValue({ status: 'PENDING_REVIEW' }) },
+      verification: { findUnique: jest.fn().mockResolvedValueOnce({ status: 'VERIFIED' }).mockResolvedValueOnce({ status: 'PENDING_REVIEW' }) },
       quote: { upsert: jest.fn() },
     } as any;
     const service = new JobsService(prisma, {} as any);
