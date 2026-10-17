@@ -24,6 +24,8 @@ export default function Checkout() {
 
 
   const pay = useCallback(async () => {
+    if (paymentInFlight.current) return;
+    paymentInFlight.current = true;
     setLoading(true);
     setStatus({ kind: 'ready', text: 'Preparing…' });
     try {
@@ -66,6 +68,7 @@ export default function Checkout() {
         text: e?.userMessage || 'Payment could not start.',
       });
     } finally {
+      paymentInFlight.current = false;
       setLoading(false);
     }
   }, [jobId, quoteId, r]);
