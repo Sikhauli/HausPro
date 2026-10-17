@@ -8,6 +8,7 @@ describe('EscrowService proof and confirmation safety', () => {
   const deliveryStub = {
     generateOtp: jest.fn().mockReturnValue('123456'),
     sendEmail: jest.fn().mockResolvedValue({ delivered: true }),
+    enqueueNotification: jest.fn().mockResolvedValue(undefined),
   } as unknown as DeliveryService;
   
   it('rejects device-local file URIs instead of persisting unusable evidence', async () => {
