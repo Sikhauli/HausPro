@@ -13,6 +13,19 @@ export class UploadsService {
   private readonly s3: S3Client;
   
   constructor(private readonly config: ConfigService) {
+    // Production must never silently fall back to ephemeral/local disk storage,
+    // unscanned uploads, or SSE-S3 when key rotation is required.
+    if (this.config.get<string>('NODE_ENV') === 'production') {
+      if (!this.config.get<string>('S3_BUCKET')) {
+        throw new Error('S3_BUCKET is required in production; local upload storage is not permitted');
+      }
+      if (this.config.get<string>('MALWARE_SCAN_MODE') !== 'clamd' || !this.config.get<string>('CLAMD_HOST')) {
+        throw new Error('Production uploads require MALWARE_SCAN_MODE=clamd and CLAMD_HOST');
+      }
+      if (!this.config.get<string>('S3_KMS_KEY_ID')) {
+        throw new Error('S3_KMS_KEY_ID is required in production; configure a customer-managed KMS key');
+      }
+    }
     this.s3 = new S3Client({
       region: this.config.get<string>('AWS_REGION', 'af-south-1'),
       ...(this.config.get<string>('S3_ENDPOINT') ? { endpoint: this.config.get<string>('S3_ENDPOINT') } : {}),
@@ -143,7 +156,9 @@ export class UploadsService {
       const bucket = this.config.getOrThrow<string>('S3_BUCKET');
       await this.s3.send(new PutObjectCommand({
         Bucket: bucket, Key: name, Body: sanitizedBuffer, ContentLength: sanitizedBuffer.length,
-        ContentType: file.mimetype, ServerSideEncryption: 'AES256',
+        ContentType: file.mimetype,
+        ServerSideEncryption: this.config.get<string>('S3_KMS_KEY_ID') ? 'aws:kms' : 'AES256',
+        ...(this.config.get<string>('S3_KMS_KEY_ID') ? { SSEKMSKeyId: this.config.get<string>('S3_KMS_KEY_ID'), BucketKeyEnabled: true } : {}),
         Metadata: { 'original-name': safeOriginalName, 'malware-scan': this.config.get<string>('MALWARE_SCAN_MODE', 'disabled') },
       }));
     } else {
