@@ -71,8 +71,9 @@ jobs:
           BUCKET: ${{ vars.STAGING_S3_BUCKET }}
           EXPECTED_KEY: ${{ vars.STAGING_S3_KMS_KEY_ID }}
         run: |
+          EXPECTED_KEY_ARN="$(aws kms describe-key --key-id "$EXPECTED_KEY" --query 'KeyMetadata.Arn' --output text)"
           aws s3api get-bucket-encryption --bucket "$BUCKET" > /tmp/encryption.json
-          jq -e --arg expected "$EXPECTED_KEY" '
+          jq -e --arg expected "$EXPECTED_KEY_ARN" '
             [.ServerSideEncryptionConfiguration.Rules[]
               | .ApplyServerSideEncryptionByDefault
               | select(.SSEAlgorithm == "aws:kms")
