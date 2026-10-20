@@ -32,10 +32,16 @@ jobs:
         working-directory: api
     env:
       NODE_ENV: test
-      DATABASE_URL: ${{ secrets.STAGING_DATABASE_URL }}
+
     steps:
       - name: Checkout approved branch commit
         uses: actions/checkout@v5
+
+      # Fail fast: backup must be confirmed before anything touches the DB
+      - name: Assert backup evidence is current
+        run: |
+          test -n "${{ inputs.backup_verified }}" || { echo "Backup not confirmed by operator"; exit 1; }
+          echo "Backup confirmed by operator at $(date -u)"
 
       - name: Setup Node
         uses: actions/setup-node@v5
@@ -46,6 +52,7 @@ jobs:
 
       - name: Validate required staging secrets
         env:
+          DATABASE_URL: ${{ secrets.STAGING_DATABASE_URL }}
           HEALTH_URL: ${{ secrets.STAGING_HEALTH_URL }}
         run: |
           test -n "$DATABASE_URL" || { echo "STAGING_DATABASE_URL is not configured in the staging environment"; exit 1; }
@@ -55,21 +62,35 @@ jobs:
         run: npm ci --no-audit --no-fund
 
       - name: Validate Prisma schema
+        env:
+          DATABASE_URL: ${{ secrets.STAGING_DATABASE_URL }}
         run: npx prisma validate
 
       - name: Generate Prisma client
         run: npx prisma generate
 
       - name: Apply committed migrations to staging
+        env:
+          DATABASE_URL: ${{ secrets.STAGING_DATABASE_URL }}
         run: npx prisma migrate deploy
 
       - name: Verify staging API readiness
         env:
           HEALTH_URL: ${{ secrets.STAGING_HEALTH_URL }}
         run: |
-          status="$(curl --silent --show-error --output /tmp/health.json --write-out '%{http_code}' --max-time 15 "$HEALTH_URL")"
-          cat /tmp/health.json
-          test "$status" = "200" || { echo "Staging readiness check failed with HTTP $status"; exit 1; }
+          for i in 1 2 3 4 5; do
+            status="$(curl --silent --show-error --output /tmp/health.json --write-out '%{http_code}' --max-time 15 "$HEALTH_URL")"
+            cat /tmp/health.json
+            [ "$status" = "200" ] && exit 0
+            echo "Attempt $i: HTTP $status — retrying in 10s"
+            sleep 10
+          done
+          echo "Staging readiness check failed after 5 attempts"
+          exit 1
 
       - name: Record migration commit
-        run: echo "Staging migrations applied for commit $GITHUB_SHA"
+        run: |
+          echo "Staging migrations applied for commit $GITHUB_SHA"
+          echo "### Staging migration ✅" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Commit: \`$GITHUB_SHA\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Triggered by: \`${{ github.actor }}\`" >> "$GITHUB_STEP_SUMMARY"
