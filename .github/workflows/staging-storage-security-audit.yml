@@ -1,0 +1,109 @@
+name: Staging storage security audit
+
+on:
+  workflow_dispatch:
+    inputs:
+      approve_audit:
+        description: "Confirm this audit targets staging only and may read bucket/KMS configuration"
+        type: boolean
+        required: true
+        default: false
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: hauspro-staging-storage-audit
+  cancel-in-progress: false
+
+jobs:
+  audit:
+    name: Verify staging object storage controls
+    if: inputs.approve_audit == true
+    runs-on: ubuntu-latest
+    environment: staging
+    steps:
+      - name: Validate required environment configuration
+        env:
+          ROLE_ARN: ${{ secrets.AWS_STAGING_AUDIT_ROLE_ARN }}
+          REGION: ${{ vars.AWS_REGION }}
+          BUCKET: ${{ vars.STAGING_S3_BUCKET }}
+          KMS_KEY_ID: ${{ vars.STAGING_S3_KMS_KEY_ID }}
+        run: |
+          test -n "$ROLE_ARN" || { echo "::error::Set staging secret AWS_STAGING_AUDIT_ROLE_ARN"; exit 1; }
+          test -n "$REGION" || { echo "::error::Set staging variable AWS_REGION"; exit 1; }
+          test -n "$BUCKET" || { echo "::error::Set staging variable STAGING_S3_BUCKET"; exit 1; }
+          test -n "$KMS_KEY_ID" || { echo "::error::Set staging variable STAGING_S3_KMS_KEY_ID"; exit 1; }
+
+      - name: Configure read-only AWS role using GitHub OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_STAGING_AUDIT_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          role-session-name: hauspro-staging-storage-audit
+
+      - name: Install JSON query utility
+        run: sudo apt-get update && sudo apt-get install --yes jq
+
+      - name: Check S3 public-access block
+        env:
+          BUCKET: ${{ vars.STAGING_S3_BUCKET }}
+        run: |
+          aws s3api get-public-access-block --bucket "$BUCKET" > /tmp/public-access.json
+          jq -e '.PublicAccessBlockConfiguration
+            | .BlockPublicAcls == true
+            and .IgnorePublicAcls == true
+            and .BlockPublicPolicy == true
+            and .RestrictPublicBuckets == true' /tmp/public-access.json >/dev/null
+          echo "PASS: all four S3 public-access-block controls are enabled"
+
+      - name: Check bucket policy is not public
+        env:
+          BUCKET: ${{ vars.STAGING_S3_BUCKET }}
+        run: |
+          aws s3api get-bucket-policy-status --bucket "$BUCKET" > /tmp/policy-status.json
+          jq -e '.PolicyStatus.IsPublic == false' /tmp/policy-status.json >/dev/null
+          echo "PASS: S3 reports the bucket policy is not public"
+
+      - name: Check default encryption uses the configured KMS key
+        env:
+          BUCKET: ${{ vars.STAGING_S3_BUCKET }}
+          EXPECTED_KEY: ${{ vars.STAGING_S3_KMS_KEY_ID }}
+        run: |
+          EXPECTED_KEY_ARN="$(aws kms describe-key --key-id "$EXPECTED_KEY" --query 'KeyMetadata.Arn' --output text)"
+          aws s3api get-bucket-encryption --bucket "$BUCKET" > /tmp/encryption.json
+          jq -e --arg expected "$EXPECTED_KEY_ARN" '
+            [.ServerSideEncryptionConfiguration.Rules[]
+              | .ApplyServerSideEncryptionByDefault
+              | select(.SSEAlgorithm == "aws:kms")
+              | select(.KMSMasterKeyID == $expected)]
+            | length > 0' /tmp/encryption.json >/dev/null
+          echo "PASS: bucket default encryption uses the configured customer-managed KMS key"
+
+      - name: Check versioning and lifecycle policy presence
+        env:
+          BUCKET: ${{ vars.STAGING_S3_BUCKET }}
+        run: |
+          aws s3api get-bucket-versioning --bucket "$BUCKET" > /tmp/versioning.json
+          jq -e '.Status == "Enabled"' /tmp/versioning.json >/dev/null
+          aws s3api get-bucket-lifecycle-configuration --bucket "$BUCKET" > /tmp/lifecycle.json
+          jq -e '[.Rules[] | select(.Status == "Enabled")] | length > 0' /tmp/lifecycle.json >/dev/null
+          echo "PASS: versioning is enabled and at least one lifecycle rule is enabled"
+          echo "REVIEW REQUIRED: a data owner must confirm lifecycle durations match approved retention/deletion policy"
+
+      - name: Check KMS key is enabled and automatic rotation is enabled
+        env:
+          KMS_KEY_ID: ${{ vars.STAGING_S3_KMS_KEY_ID }}
+        run: |
+          aws kms describe-key --key-id "$KMS_KEY_ID" > /tmp/kms-key.json
+          jq -e '.KeyMetadata.KeyState == "Enabled" and .KeyMetadata.KeyManager == "CUSTOMER"' /tmp/kms-key.json >/dev/null
+          aws kms get-key-rotation-status --key-id "$KMS_KEY_ID" > /tmp/kms-rotation.json
+          jq -e '.KeyRotationEnabled == true' /tmp/kms-rotation.json >/dev/null
+          echo "PASS: configured customer-managed KMS key is enabled and automatic rotation is on"
+
+      - name: Report audit scope and required manual evidence
+        run: |
+          echo "Storage configuration checks passed for staging."
+          echo "This workflow does not prove malware detections, private-object read authorization, bank-key re-encryption, alert delivery, restore success, rollback success, MFA enforcement, penetration-test closure, or provider settlement."
+          echo "Attach the run URL and commit SHA to docs/RELEASE_EVIDENCE_TEMPLATE.md."

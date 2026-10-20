@@ -31,6 +31,22 @@ Before running it:
 
 Do not put production credentials in the staging environment. The workflow intentionally fails when required secrets are missing and will not run unless both backup and migration confirmations are checked.
 
+## 1B. Staging object-storage security audit
+
+The repository includes `.github/workflows/staging-storage-security-audit.yml`. It is manually triggered, requires an explicit confirmation input, and is scoped to the GitHub `staging` environment. It performs read-only checks of the staging S3 bucket public-access block, bucket policy public status, default SSE-KMS encryption, versioning, lifecycle-rule presence, and customer-managed KMS key state/automatic rotation. It does not change cloud resources.
+
+Before running it:
+
+1. Configure GitHub Environment `staging` with required reviewers as appropriate.
+2. Add secret `AWS_STAGING_AUDIT_ROLE_ARN` for a dedicated read-only AWS role. Configure the AWS IAM trust policy for GitHub OIDC and this repository/environment; do not store long-lived AWS access keys in GitHub.
+3. Add environment variables `AWS_REGION`, `STAGING_S3_BUCKET`, and `STAGING_S3_KMS_KEY_ID`.
+4. Grant only the read permissions required by the workflow: S3 public-access-block, bucket-policy-status, bucket-encryption, bucket-versioning, lifecycle configuration, and KMS describe-key/rotation status.
+5. Dispatch the workflow from the reviewed candidate commit with the confirmation enabled, then attach its run URL and SHA to `docs/RELEASE_EVIDENCE_TEMPLATE.md`.
+
+A passing audit confirms configuration settings only. It does not prove object-level authorization, actual malware detection, retention-policy suitability, application bank-key rotation, alert delivery, backup restoration, rollback, MFA/step-up, penetration-test closure, or provider settlement. The lifecycle rule must be reviewed by the data owner against the approved retention schedule.
+
+Production startup now requires S3 storage, ClamAV scanning configuration, and a customer-managed S3 KMS key. Configure `S3_BUCKET`, `MALWARE_SCAN_MODE=clamd`, `CLAMD_HOST`, and `S3_KMS_KEY_ID` in the production secret manager. S3 KMS automatic rotation does not rotate `BANK_ENCRYPTION_KEY`; do not change that application key until a versioned re-encryption procedure has been tested and approved.
+
 ## 2. Safe financial operation
 
 ### Unknown provider outcome
