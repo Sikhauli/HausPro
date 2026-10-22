@@ -134,7 +134,7 @@ export default function Settings() {
             icon="lock-closed-outline"
             iconColor={C.primary}
             title="Security"
-            value="Password, 2FA, sessions"
+            value="Password and active sessions"
             accessibilityHint="Opens security settings"
             onPress={() => r.push('/settings/security')}
           />
