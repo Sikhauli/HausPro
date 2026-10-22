@@ -1,0 +1,82 @@
+name: Staging database migration
+
+on:
+  workflow_dispatch:
+    inputs:
+      backup_verified:
+        description: "Confirm a recent staging backup exists and restore procedure is known"
+        type: boolean
+        required: true
+        default: false
+      approve_migration:
+        description: "Approve applying committed Prisma migrations to the staging database"
+        type: boolean
+        required: true
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hauspro-staging-migration
+  cancel-in-progress: false
+
+jobs:
+  migrate:
+    name: Validate and migrate staging database
+    if: inputs.backup_verified == true && inputs.approve_migration == true
+    runs-on: ubuntu-latest
+    environment: staging
+    defaults:
+      run:
+        working-directory: api
+    env:
+      NODE_ENV: test
+      DATABASE_URL: ${{ secrets.STAGING_DATABASE_URL }}
+    steps:
+      - name: Checkout approved branch commit
+        uses: actions/checkout@v5
+
+      - name: Setup Node
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: api/package-lock.json
+
+      - name: Validate required staging secrets
+        env:
+          HEALTH_URL: ${{ secrets.STAGING_HEALTH_URL }}
+        run: |
+          test -n "$DATABASE_URL" || { echo "STAGING_DATABASE_URL is not configured in the staging environment"; exit 1; }
+          test -n "$HEALTH_URL" || { echo "STAGING_HEALTH_URL is not configured in the staging environment"; exit 1; }
+          case "$HEALTH_URL" in
+            https://*/health/ready) ;;
+            *) echo "::error::STAGING_HEALTH_URL must be the deployed HausPro API readiness URL ending in /health/ready; do not use the Supabase Auth health URL."; exit 1 ;;
+          esac
+          case "$HEALTH_URL" in
+            *\?*|*\#*|*@*) echo "::error::STAGING_HEALTH_URL must not contain query parameters, fragments, or URL credentials."; exit 1 ;;
+          esac
+
+      - name: Install locked dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Validate Prisma schema
+        run: npx prisma validate
+
+      - name: Generate Prisma client
+        run: npx prisma generate
+
+      - name: Apply committed migrations to staging
+        run: npx prisma migrate deploy
+
+      - name: Verify staging API readiness
+        env:
+          HEALTH_URL: ${{ secrets.STAGING_HEALTH_URL }}
+        run: |
+          status="$(curl --silent --show-error --output /tmp/health.json --write-out '%{http_code}' --max-time 15 "$HEALTH_URL")"
+          cat /tmp/health.json
+          test "$status" = "200" || { echo "Staging readiness check failed with HTTP $status"; exit 1; }
+
+      - name: Record migration commit
+        run: echo "Staging migrations applied for commit $GITHUB_SHA"

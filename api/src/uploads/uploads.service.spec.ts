@@ -43,3 +43,39 @@ describe('UploadsService image metadata stripping', () => {
     expect(result.includes(Buffer.from('VP8 '))).toBe(true);
   });
 });
+
+
+describe('UploadsService production configuration guard', () => {
+  const makeConfig = (values: Record<string, unknown>) => ({
+    get: (key: string, fallback?: unknown) => key in values ? values[key] : fallback,
+    getOrThrow: (key: string) => {
+      if (!(key in values)) throw new Error(`Missing ${key}`);
+      return values[key];
+    },
+  }) as unknown as ConfigService;
+
+  it('refuses production startup when object storage is not configured', () => {
+    expect(() => new UploadsService(makeConfig({ NODE_ENV: 'production', MALWARE_SCAN_MODE: 'clamd', CLAMD_HOST: 'clamd' })))
+      .toThrow('S3_BUCKET is required in production');
+  });
+
+  it('refuses production startup when malware scanning is disabled', () => {
+    expect(() => new UploadsService(makeConfig({
+      NODE_ENV: 'production', S3_BUCKET: 'private-bucket', MALWARE_SCAN_MODE: 'disabled',
+      CLAMD_HOST: 'clamd', S3_KMS_KEY_ID: 'alias/hauspro-uploads',
+    }))).toThrow('Production uploads require MALWARE_SCAN_MODE=clamd');
+  });
+
+  it('refuses production startup without a customer-managed KMS key', () => {
+    expect(() => new UploadsService(makeConfig({
+      NODE_ENV: 'production', S3_BUCKET: 'private-bucket', MALWARE_SCAN_MODE: 'clamd', CLAMD_HOST: 'clamd',
+    }))).toThrow('S3_KMS_KEY_ID is required in production');
+  });
+
+  it('allows production startup when private storage, scanner and KMS are configured', () => {
+    expect(() => new UploadsService(makeConfig({
+      NODE_ENV: 'production', S3_BUCKET: 'private-bucket', MALWARE_SCAN_MODE: 'clamd',
+      CLAMD_HOST: 'clamd.internal', S3_KMS_KEY_ID: 'alias/hauspro-uploads',
+    }))).not.toThrow();
+  });
+});

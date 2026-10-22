@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException, Injectable, Logger } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Cron } from '@nestjs/schedule';
 import { EscrowStatus, JobStatus, Role, Prisma } from '@prisma/client';
@@ -168,7 +168,8 @@ export class PayoutService {
 
   @Cron('*/45 * * * * *')
   async processQueuedPayouts() {
-    await this.prisma.payoutTransfer.updateMany({ where: { status: 'SUBMITTING', updatedAt: { lt: new Date(Date.now() - 2 * 60_000) } }, data: { status: 'QUEUED', nextAttemptAt: new Date() } });
+    // Never blindly requeue an ambiguous provider submission: Stitch may have accepted
+    // it before the network timed out. Reconciliation must resolve it by stable nonce first.
     if (this.config.get<string>('STITCH_MODE') !== 'real' || this.config.get<string>('STITCH_PAYOUTS_ENABLED') !== 'true') return;
     const transfers = await this.prisma.payoutTransfer.findMany({ where: { status: 'QUEUED', nextAttemptAt: { lte: new Date() } }, take: 10, orderBy: { createdAt: 'asc' } });
     let bankMap: Record<string, string> = {};
@@ -206,20 +207,34 @@ export class PayoutService {
             continue;
           }
         } catch { /* preserve the original failure and retry/reconcile later using the same nonce */ }
-        const attempts = transfer.attempts + 1;
-        const terminal = attempts >= 8;
+        // We could not prove whether the provider accepted this request. Do not automatically
+        // submit money again after an ambiguous result, even with a stable nonce, unless the
+        // provider's idempotency contract has been explicitly verified in sandbox.
         await this.prisma.payoutTransfer.update({ where: { id: transfer.id }, data: {
-          status: terminal ? 'NEEDS_REVIEW' : 'QUEUED', failureReason: error instanceof Error ? error.message.slice(0, 400) : 'Provider error',
-          nextAttemptAt: new Date(Date.now() + Math.min(6 * 60 * 60_000, 30_000 * 2 ** Math.min(attempts, 9))),
+          status: 'NEEDS_REVIEW',
+          failureReason: 'Provider submission outcome is uncertain; lookup by nonce did not confirm a transfer. Manual reconciliation required before retry.',
         } });
-        // Keep escrow PAYOUT_PENDING after an ambiguous provider timeout. Retry uses the same nonce.
-        this.logger.error(`payout submission failed transfer=${transfer.id} attempt=${attempts}`);
+        this.logger.error(`payout submission outcome unknown; manual reconciliation required transfer=${transfer.id}`);
       }
     }
   }
 
   async handleVerifiedStitchWebhook(event: { eventId: string; eventType: 'disbursement' | 'refund'; payloadHash: string; providerReference: string; nonce?: string; status: string; reason?: string }) {
     let record = await this.prisma.providerWebhookEvent.findUnique({ where: { provider_eventId: { provider: 'stitch', eventId: event.eventId } } });
+    if (record && record.payloadHash !== event.payloadHash) {
+      await this.prisma.auditEvent.create({ data: {
+        action: 'STITCH_WEBHOOK_EVENT_ID_PAYLOAD_MISMATCH',
+        resourceType: 'ProviderWebhookEvent',
+        resourceId: event.eventId,
+        metadata: {
+          provider: 'stitch',
+          storedPayloadHash: record.payloadHash,
+          incomingPayloadHash: event.payloadHash,
+          eventType: event.eventType,
+        },
+      } });
+      throw new ConflictException('Provider webhook event ID was reused with a different payload; finance/security review required');
+    }
     if (record?.status === 'PROCESSED' || record?.status === 'IGNORED') return { received: true, duplicate: true, eventId: event.eventId };
     if (record?.status === 'PROCESSING' && record.updatedAt.getTime() > Date.now() - 2 * 60_000) return { received: true, processing: true, eventId: event.eventId };
     if (!record) {
@@ -252,11 +267,21 @@ export class PayoutService {
   @Cron('*/5 * * * *')
   async reconcileSubmittedPayouts() {
     if (this.config.get<string>('STITCH_MODE') !== 'real' || this.config.get<string>('STITCH_PAYOUTS_ENABLED') !== 'true') return;
-    const stale = await this.prisma.payoutTransfer.findMany({ where: { status: { in: ['SUBMITTED', 'SETTLED_REVIEW', 'PAUSED', 'NEEDS_REVIEW'] }, updatedAt: { lt: new Date(Date.now() - 60_000) } }, take: 25, orderBy: { updatedAt: 'asc' } });
+    const stale = await this.prisma.payoutTransfer.findMany({ where: { status: { in: ['SUBMITTING', 'SUBMITTED', 'SETTLED_REVIEW', 'PAUSED', 'NEEDS_REVIEW'] }, updatedAt: { lt: new Date(Date.now() - 60_000) } }, take: 25, orderBy: { updatedAt: 'asc' } });
     for (const transfer of stale) {
       try {
         const result = await this.stitch.getDisbursementByNonce(transfer.nonce);
-        if (result) await this.handleProviderDisbursement({ providerReference: result.providerReference, nonce: transfer.nonce, status: result.status });
+        if (result) {
+          await this.handleProviderDisbursement({ providerReference: result.providerReference, nonce: transfer.nonce, status: result.status });
+        } else if (transfer.status === 'SUBMITTING') {
+          // Absence from a provider lookup is not proof that no transfer was created.
+          // Quarantine the record for repeated reconciliation/manual review instead of resubmitting money.
+          await this.prisma.payoutTransfer.updateMany({
+            where: { id: transfer.id, status: 'SUBMITTING', updatedAt: { lt: new Date(Date.now() - 60_000) } },
+            data: { status: 'NEEDS_REVIEW', failureReason: 'Submission outcome is unknown; provider lookup returned no transfer. Do not resubmit until reconciled.' },
+          });
+          this.logger.error(`payout outcome unknown; manual reconciliation required transfer=${transfer.id}`);
+        }
       } catch (error) { this.logger.warn(`payout reconciliation deferred transfer=${transfer.id}`); }
     }
   }
@@ -455,11 +480,21 @@ export class PayoutService {
   @Cron('*/5 * * * *')
   async reconcileSubmittedRefunds() {
     if (this.config.get<string>('STITCH_MODE') !== 'real') return;
-    const stale = await this.prisma.refundTransfer.findMany({ where: { status: { in: ['SUBMITTED', 'PAUSED', 'NEEDS_REVIEW'] }, updatedAt: { lt: new Date(Date.now() - 60_000) } }, take: 25, orderBy: { updatedAt: 'asc' } });
+    const stale = await this.prisma.refundTransfer.findMany({ where: { status: { in: ['SUBMITTING', 'SUBMITTED', 'PAUSED', 'NEEDS_REVIEW'] }, updatedAt: { lt: new Date(Date.now() - 60_000) } }, take: 25, orderBy: { updatedAt: 'asc' } });
     for (const refund of stale) {
       try {
         const result = await this.stitch.getRefundByNonce(refund.nonce);
-        if (result) await this.handleProviderRefund({ providerReference: result.providerReference, nonce: refund.nonce, status: result.status });
+        if (result) {
+          await this.handleProviderRefund({ providerReference: result.providerReference, nonce: refund.nonce, status: result.status });
+        } else if (refund.status === 'SUBMITTING') {
+          // A missing lookup result is not proof that the provider did not accept a refund.
+          // Keep it out of automatic submission paths until reconciliation resolves the outcome.
+          await this.prisma.refundTransfer.updateMany({
+            where: { id: refund.id, status: 'SUBMITTING', updatedAt: { lt: new Date(Date.now() - 60_000) } },
+            data: { status: 'NEEDS_REVIEW', failureReason: 'Refund submission outcome is unknown; provider lookup returned no refund. Do not resubmit until reconciled.' },
+          });
+          this.logger.error(`refund outcome unknown; manual reconciliation required refund=${refund.id}`);
+        }
       } catch { this.logger.warn(`refund reconciliation deferred refund=${refund.id}`); }
     }
   }

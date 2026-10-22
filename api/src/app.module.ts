@@ -123,7 +123,6 @@ import { UploadsModule } from './uploads/uploads.module';
     SupportModule,
     PreferencesModule,
     DeliveryModule,
-    UploadsModule,
   ],
   controllers: [HealthController, EnterpriseHealthController],
   providers: [IdempotencyService, { provide: APP_GUARD, useClass: ThrottlerGuard }],

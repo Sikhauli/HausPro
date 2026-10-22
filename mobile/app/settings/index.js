@@ -125,7 +125,7 @@ export default function Settings() {
             title="Profile"
             value="Name, contact, avatar"
             accessibilityHint="Opens your profile settings"
-            onPress={() => r.push('/(tabs-client)/profile')}
+            onPress={() => r.push('/settings/profile')}
           />
 
           <RowDivider C={C} />
@@ -134,7 +134,7 @@ export default function Settings() {
             icon="lock-closed-outline"
             iconColor={C.primary}
             title="Security"
-            value="Password, 2FA, sessions"
+            value="Password and active sessions"
             accessibilityHint="Opens security settings"
             onPress={() => r.push('/settings/security')}
           />

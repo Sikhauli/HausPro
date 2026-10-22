@@ -68,3 +68,47 @@
 - The UI/queue hardening work is in the draft Phase 1/2 pull request and has not been merged into `main`.
 
 **Important:** green unit/build checks are not production acceptance. Staging database migrations, real Stitch sandbox/payment webhook tests, payout/refund reconciliation, malware scanning, real notification delivery, backup/restore drills, and physical-device end-to-end tests are still required before launch.
+
+
+## Phase 3 — financial operations hardening
+
+- [ ] Confirm ambiguous payout submission timeouts remain in NEEDS_REVIEW and are never automatically resubmitted.
+- [ ] Confirm ambiguous refund submission timeouts remain in NEEDS_REVIEW and are never automatically resubmitted.
+- [ ] Run regression tests for stale SUBMITTING payout/refund recovery and provider event ID payload-hash conflicts.
+- [ ] In Stitch sandbox, verify nonce lookup behavior, eventual consistency, webhook event IDs, signed payloads, payout state transitions, refund state transitions, and provider reversal events.
+- [ ] Configure an alert for any financial transfer in NEEDS_REVIEW / SETTLED_REVIEW beyond the agreed SLA.
+- [ ] Reconcile all existing ambiguous/in-flight records created before this release before enabling payout workers.
+- [ ] Have finance approve the unknown-outcome runbook and the manual retry approval process.
+- [ ] Complete and sign off docs/PRODUCTION_OPERATIONS_RUNBOOK.md for the target production environment.
+
+
+## Phase 4 — release pipeline and final code hygiene
+
+- [ ] Configure the GitHub `staging` Environment with required reviewers where appropriate.
+- [ ] Add only staging-scoped `STAGING_DATABASE_URL` and `STAGING_HEALTH_URL` secrets.
+- [ ] Verify a staging backup and dispatch `.github/workflows/staging-migrate.yml` from the reviewed commit with both explicit confirmations.
+- [ ] Run post-migration business smoke tests for register/login/refresh/logout, job creation and quote acceptance, proof upload/review/confirmation/dispute, checkout/webhook, payout/refund reconciliation, notifications and account switching.
+- [ ] Complete physical iOS and Android tests on supported OS versions and at least one lower-memory device.
+- [ ] Capture accessibility review, cold-start/list-scroll performance measurements, crash reporting verification, release signing, privacy disclosures, and rollback evidence.
+- [ ] Run a security review for admin MFA/step-up controls, session revocation, authorization boundaries, upload object access and retention policy.
+- [ ] Keep real payout processing disabled until provider sandbox and finance sign-off evidence is attached to release approval.
+
+
+## Phase 5 — deployed security, resilience, and finance evidence
+
+- [x] Add a production startup guard requiring S3, ClamAV configuration, and a customer-managed S3 KMS key; upload unit tests added (CI verification still required on this commit).
+- [x] Add a manually gated, read-only staging S3/KMS configuration audit workflow using GitHub OIDC; no cloud resources are modified.
+- [ ] Configure staging GitHub Environment variables `AWS_REGION`, `STAGING_S3_BUCKET`, `STAGING_S3_KMS_KEY_ID` and secret `AWS_STAGING_AUDIT_ROLE_ARN`; configure least-privilege AWS OIDC trust/permissions.
+- [ ] Run `.github/workflows/staging-storage-security-audit.yml`; attach run URL/SHA and confirm public access block, non-public policy, SSE-KMS, versioning, lifecycle configuration and KMS automatic rotation.
+- [ ] Run authenticated direct-object/unsigned-URL tests, signed URL expiry/traversal tests, EICAR rejection test, clean-file acceptance test, and scanner-outage fail-closed test in staging.
+- [ ] Approve the actual retention/deletion durations with the data owner/legal owner; a lifecycle rule existing is not sufficient.
+- [ ] Implement and test a versioned BANK_ENCRYPTION_KEY re-encryption/rollback procedure; S3 KMS rotation does not rotate this application key.
+- [ ] Configure a monitored alert destination and named on-call owner; send a test alert and record acknowledgement; exercise ledger imbalance, payout NEEDS_REVIEW, webhook mismatch and scanner/backup failure alerts.
+- [ ] Record a successful isolated database restore, verify row counts and financial invariants, and attach evidence.
+- [ ] Execute application rollback in staging using the previous artifact; test the database forward-fix/restore plan for this migration set.
+- [ ] Verify privileged MFA and step-up/re-authentication at the identity layer and for sensitive admin actions; capture successful and denied test evidence. Do not infer MFA from admin role checks.
+- [ ] Complete role/ownership authorization matrix for anonymous/client/pro/admin and cross-account access, including refresh-token revocation.
+- [ ] Review the latest penetration-test findings; close or formally risk-accept every critical/high finding and attach retest evidence.
+- [ ] Obtain original Stitch provider settlement/export records for a defined period; reconcile payments, payouts, fees, refunds and reversals to HausPro ledger journals and bank statement by currency.
+- [ ] Finance reviewer signs and timestamps reconciliation; document all exceptions and provider ambiguities. Do not treat a balanced internal ledger as proof of provider settlement.
+- [ ] Complete `docs/RELEASE_EVIDENCE_TEMPLATE.md`; no unresolved BLOCKED rows before production release or real payout enablement.

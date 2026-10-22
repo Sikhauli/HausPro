@@ -88,3 +88,73 @@ describe('EscrowService concurrent confirmation', () => {
     expect(tx.auditEvent.create).not.toHaveBeenCalled();
   });
 });
+
+
+describe('EscrowService proof submission end-to-end contract', () => {
+  it('persists managed proof photos, moves the job to review, and queues a client notification atomically', async () => {
+    const jobId = '00000000-0000-4000-8000-000000000001';
+    const escrow = {
+      id: 'escrow-1',
+      jobId,
+      proId: 'pro-1',
+      status: EscrowStatus.LOCKED,
+    };
+    const photos = [
+      `/uploads/${jobId}-11111111-1111-4111-8111-111111111111-before.jpg`,
+      `/uploads/${jobId}-22222222-2222-4222-8222-222222222222-after.jpg`,
+    ];
+    const tx = {
+      escrowTransaction: {
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+        findUniqueOrThrow: jest.fn().mockResolvedValue({ ...escrow, status: EscrowStatus.PROOF_SUBMITTED, proofs: photos.map((url, index) => ({ id: `proof-${index}`, url })) }),
+      },
+      proof: { createMany: jest.fn().mockResolvedValue({ count: 2 }) },
+      job: {
+        update: jest.fn().mockResolvedValue({ id: jobId, status: JobStatus.AWAITING_CONFIRMATION }),
+        findUniqueOrThrow: jest.fn().mockResolvedValue({ clientId: 'client-1', title: 'Repair leaking tap' }),
+      },
+      auditEvent: { create: jest.fn().mockResolvedValue({ id: 'audit-1' }) },
+    };
+    const prisma = {
+      escrowTransaction: { findUnique: jest.fn().mockResolvedValue(escrow) },
+      $transaction: jest.fn((callback: (client: any) => unknown) => callback(tx)),
+    } as any;
+    const uploads = { signedUrl: jest.fn(async (url: string) => `signed:${url}`) } as any;
+    const delivery = { enqueueNotification: jest.fn().mockResolvedValue({ id: 'notification-1' }) } as any;
+    const service = new EscrowService(prisma, uploads, delivery);
+
+    const result = await service.proof('pro-1', { jobId, photo_urls: photos });
+
+    expect(tx.escrowTransaction.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: 'escrow-1', status: EscrowStatus.LOCKED },
+      data: expect.objectContaining({ status: EscrowStatus.PROOF_SUBMITTED }),
+    }));
+    expect(tx.proof.createMany).toHaveBeenCalledWith({ data: photos.map(url => ({ escrowId: 'escrow-1', url })) });
+    expect(tx.job.update).toHaveBeenCalledWith({ where: { id: jobId }, data: { status: JobStatus.AWAITING_CONFIRMATION } });
+    expect(tx.auditEvent.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ action: 'ESCROW_PROOF_SUBMITTED', resourceId: 'escrow-1' }),
+    }));
+    expect(delivery.enqueueNotification).toHaveBeenCalledWith(
+      tx, 'client-1', 'PROOF_SUBMITTED', 'Work proof is ready to review',
+      expect.stringContaining('Review the evidence'), { jobId, escrowId: 'escrow-1' },
+    );
+    expect(result.status).toBe(EscrowStatus.PROOF_SUBMITTED);
+    expect(result.proofs).toHaveLength(2);
+    expect(result.proofs[0].url).toContain('signed:');
+  });
+
+  it('rejects duplicate or foreign proof paths before opening a transaction', async () => {
+    const jobId = '00000000-0000-4000-8000-000000000001';
+    const prisma = { escrowTransaction: { findUnique: jest.fn() }, $transaction: jest.fn() } as any;
+    const service = new EscrowService(prisma, {} as any, {} as any);
+    const url = `/uploads/${jobId}-11111111-1111-4111-8111-111111111111-proof.jpg`;
+
+    await expect(service.proof('pro-1', { jobId, photo_urls: [url, url] }))
+      .rejects.toBeInstanceOf(BadRequestException);
+    await expect(service.proof('pro-1', {
+      jobId,
+      photo_urls: [url, '/uploads/00000000-0000-4000-8000-000000000002-22222222-2222-4222-8222-222222222222-proof.jpg'],
+    })).rejects.toBeInstanceOf(BadRequestException);
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+});
