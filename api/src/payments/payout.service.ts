@@ -482,6 +482,7 @@ export class PayoutService {
 
   @Cron('*/5 * * * *')
   async reconcileSubmittedRefunds() {
+    if (this.config.get<string>('PAYMENT_PROVIDER', 'stitch') === 'paystack') return; // Paystack refund outcomes are confirmed by signed refund webhooks; reconcile unresolved cases manually.
     if (this.config.get<string>('STITCH_MODE') !== 'real') return;
     const stale = await this.prisma.refundTransfer.findMany({ where: { status: { in: ['SUBMITTING', 'SUBMITTED', 'PAUSED', 'NEEDS_REVIEW'] }, updatedAt: { lt: new Date(Date.now() - 60_000) } }, take: 25, orderBy: { updatedAt: 'asc' } });
     for (const refund of stale) {
