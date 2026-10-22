@@ -62,13 +62,13 @@ import { UploadsModule } from './uploads/uploads.module';
         PAYSTACK_CALLBACK_URL: Joi.string().empty('').uri().optional(),
         PROVIDER_PAYOUTS_MODE: Joi.string().valid('manual', 'automatic').default('manual'),
 
-        STITCH_MODE: Joi.string().valid('mock', 'real').when('NODE_ENV', { is: 'production', then: Joi.valid('real').required(), otherwise: Joi.string().valid('mock', 'real').default('mock')}),
-        STITCH_CLIENT_ID: Joi.string().empty('').when('STITCH_MODE', { is: 'real', then: Joi.required(), otherwise: Joi.optional() }),
-        STITCH_CLIENT_SECRET: Joi.string().empty('').when('STITCH_MODE', { is: 'real', then: Joi.required(), otherwise: Joi.optional() }),
+        STITCH_MODE: Joi.string().valid('mock', 'real').when('PAYMENT_PROVIDER', { is: 'stitch', then: Joi.string().valid('mock', 'real').when('NODE_ENV', { is: 'production', then: Joi.valid('real').required(), otherwise: Joi.string().valid('mock', 'real').default('mock') }), otherwise: Joi.string().valid('mock', 'real').default('mock') }),
+        STITCH_CLIENT_ID: Joi.string().empty('').when('PAYMENT_PROVIDER', { is: 'stitch', then: Joi.string().empty('').when('STITCH_MODE', { is: 'real', then: Joi.required(), otherwise: Joi.optional() }), otherwise: Joi.optional() }),
+        STITCH_CLIENT_SECRET: Joi.string().empty('').when('PAYMENT_PROVIDER', { is: 'stitch', then: Joi.string().empty('').when('STITCH_MODE', { is: 'real', then: Joi.required(), otherwise: Joi.optional() }), otherwise: Joi.optional() }),
         STITCH_MERCHANT_ID: Joi.string().empty('').optional(),
-        STITCH_REDIRECT_URI: Joi.string().empty('').uri().when('STITCH_MODE', { is: 'real', then: Joi.required(), otherwise: Joi.optional() }),
+        STITCH_REDIRECT_URI: Joi.string().empty('').uri().when('PAYMENT_PROVIDER', { is: 'stitch', then: Joi.string().empty('').uri().when('STITCH_MODE', { is: 'real', then: Joi.required(), otherwise: Joi.optional() }), otherwise: Joi.optional() }),
         STITCH_PAYOUTS_ENABLED: Joi.string().valid('true', 'false').default('false'),
-        STITCH_WEBHOOK_SECRET: Joi.string().empty('').when('STITCH_MODE', { is: 'real', then: Joi.required(), otherwise: Joi.optional() }),
+        STITCH_WEBHOOK_SECRET: Joi.string().empty('').when('PAYMENT_PROVIDER', { is: 'stitch', then: Joi.string().empty('').when('STITCH_MODE', { is: 'real', then: Joi.required(), otherwise: Joi.optional() }), otherwise: Joi.optional() }),
         STITCH_BANK_ID_MAP_JSON: Joi.string().empty('').when('STITCH_PAYOUTS_ENABLED', { is: 'true', then: Joi.required(), otherwise: Joi.optional() }),
         // Product owner must choose the fee rate explicitly before real payouts are enabled.
         PLATFORM_FEE_BPS: Joi.number().integer().min(0).max(3000).when('STITCH_PAYOUTS_ENABLED', { is: 'true', then: Joi.required(), otherwise: Joi.optional() }),
@@ -91,7 +91,7 @@ import { UploadsModule } from './uploads/uploads.module';
 
         // Paystack uses PAYSTACK_SECRET_KEY for HMAC-SHA512 webhook verification.
         // Canonical internal event signature; external Stitch events are verified with Svix first.
-        PAYMENT_WEBHOOK_SECRET: Joi.string().min(32).when('STITCH_MODE', { is: 'real', then: Joi.required(), otherwise: Joi.optional() }),
+        PAYMENT_WEBHOOK_SECRET: Joi.string().min(32).when('PAYMENT_PROVIDER', { is: 'paystack', then: Joi.required(), otherwise: Joi.string().min(32).when('STITCH_MODE', { is: 'real', then: Joi.required(), otherwise: Joi.optional() }) }),
 
         UPLOAD_DIR: Joi.string().default('./storage'),
         UPLOAD_SIGNING_SECRET: Joi.string().min(32).when('NODE_ENV', { is: 'production', then: Joi.required(), otherwise: Joi.optional() }),
