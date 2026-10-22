@@ -34,7 +34,7 @@ export default function PaymentPending() {
   const checkOnce = useCallback(async () => {
     if (stoppedRef.current || !paymentId) return null;
     try {
-      const res = await API.payments.get(paymentId);
+      const res = await API.payments.getIntent(paymentId);
       const status = String(res?.data?.status || '').toUpperCase();
       const intentStatus = String(res?.data?.paymentIntent?.status || '').toUpperCase();
       const effective = status || intentStatus;
