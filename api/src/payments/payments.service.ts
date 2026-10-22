@@ -236,7 +236,7 @@ export class PaymentsService {
 
   @Cron('*/5 * * * *')
   async reconcilePendingProviderPayments() {
-    if (this.config.get<string>('STITCH_MODE') !== 'real') return;
+    if (this.config.get<string>('PAYMENT_PROVIDER', 'stitch') !== 'stitch' || this.config.get<string>('STITCH_MODE') !== 'real') return;
     const pending = await this.prisma.paymentIntent.findMany({ where: { provider: 'stitch', status: PaymentStatus.PROCESSING, createdAt: { lt: new Date(Date.now() - 90_000) } }, include: { job: { select: { clientId: true } }, attempts: { orderBy: { attemptNumber: 'desc' }, take: 1 } }, orderBy: { updatedAt: 'asc' }, take: 25 });
     for (const payment of pending) {
       try {
