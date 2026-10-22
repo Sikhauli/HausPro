@@ -92,6 +92,10 @@ services:
       # The browser reaches the API on its own public host, so the client must be
       # told the absolute API base URL at bundle time.
       - EXPO_PUBLIC_API_URL=https://8000-${BASE44_PUBLIC_HOST_SUFFIX}/api
+      # Sandbox-preview origin allowlist for Expo's dev server (see mobile/app.config.js).
+      # The override only applies while BASE44_PREVIEW_MODE is exactly "1".
+      - BASE44_PREVIEW_MODE
+      - BASE44_PREVIEW_WEB_ORIGIN=https://3000-${BASE44_PUBLIC_HOST_SUFFIX}
       # NOTE: do not set CI=1 here — Expo CLI would run Metro in CI mode, which
       # disables file watching and live reload. It starts non-interactively anyway.
       - EXPO_NO_TELEMETRY=1

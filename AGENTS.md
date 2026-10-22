@@ -37,10 +37,14 @@ docker compose -f docker-compose.base44.yml logs -f api web
 - **Secrets precedence:** `.env.base44-defaults` (committed dev placeholders) is listed
   *before* `/run/base44/app.env`, so values entered in the Base44 dashboard always win.
   Nothing that the user supplies may be moved under compose `environment:`.
-- **Icons:** `@expo/vector-icons` fonts are fetched by the browser at page load. The
-  first load after Metro starts can fail the font request (icons render as empty
-  boxes). A hard reload of the preview fixes it; the asset itself responds
-  `200 font/ttf` on `/assets/?unstable_path=...Ionicons.ttf`.
+- **Icons / dev-server origin allowlist.** `mobile/app.config.js` sets
+  `extra.router.origin` to the preview origin **only** when `BASE44_PREVIEW_MODE === "1"`,
+  fed by `BASE44_PREVIEW_WEB_ORIGIN` (`https://3000-${BASE44_PUBLIC_HOST_SUFFIX}`) in compose.
+  Without it Expo CLI's CORS middleware sees the browser's `Origin` (public preview host)
+  differing from the request `Host` (sandbox host) and rejects every CORS-mode request —
+  the vector-icon font files fail (`document.fonts` reports `ionicons:error`) so all icons
+  render as empty boxes, and asset/HMR requests error out. Never hardcode the resolved host;
+  with the flag unset, app.json behavior is unchanged.
 - **CORS / origins:** the browser loads the app from `https://3000-<suffix>` and calls
   the API at `https://8000-<suffix>/api` (baked in via `EXPO_PUBLIC_API_URL`). The API's
   `CORS_ORIGINS` must therefore include the preview origin; it is built from
@@ -48,6 +52,19 @@ docker compose -f docker-compose.base44.yml logs -f api web
 - `@react-native-community/netinfo` probes `https://clients3.google.com/generate_204` on
   web; that request failing logs a console `NetworkError` in dev. It is library noise,
   not an app bug.
+
+## Pre-existing warnings (not caused by the sandbox setup)
+
+- `[Layout children]: No route named "verify/id-upload" exists...` — `app/(onboarding)/_layout.js`
+  declares `<Stack.Screen name="verify/id-upload" />` but the child route is `verify`
+  (which has its own `_layout.js`). Files still resolve, so the screens work; only the
+  declared name is wrong.
+- `props.pointerEvents is deprecated` / `"shadow*" style props are deprecated` — React
+  Native Web deprecations from app styles.
+- `[BuilderBridge] No parent window found` and the React Native DevTools download warning
+  are preview-host / offline-sandbox noise.
+- `api` logs `prisma:warn Prisma failed to detect the libssl/openssl version` — harmless in
+  this container; Prisma works.
 
 ## Demo data
 
