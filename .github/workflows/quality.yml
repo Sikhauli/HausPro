@@ -24,6 +24,7 @@ jobs:
     env:
       NODE_ENV: test
       DATABASE_URL: postgresql://postgres:postgres@localhost:5432/hauspro_test?schema=public
+      DIRECT_URL: postgresql://postgres:postgres@localhost:5432/hauspro_test?schema=public
       JWT_SECRET: test-only-secret-at-least-32-characters-long
       BANK_ENCRYPTION_KEY: test-only-bank-encryption-key-32chars
       CORS_ORIGINS: http://localhost:8081
