@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Cron } from '@nestjs/schedule';
 import { EscrowStatus, JobStatus, Role, Prisma } from '@prisma/client';
@@ -6,6 +6,7 @@ import { randomUUID } from 'crypto';
 import { BankService } from '../bank/bank.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { StitchService } from './stitch.service';
+import { PaystackService } from './paystack.service';
 import { DeliveryService } from '../delivery/delivery.service';
 
 const RESTORABLE_ESCROW_STATUSES: EscrowStatus[] = [
@@ -17,7 +18,7 @@ const RESTORABLE_ESCROW_STATUSES: EscrowStatus[] = [
 @Injectable()
 export class PayoutService {
   private readonly logger = new Logger(PayoutService.name);
-  constructor(private readonly prisma: PrismaService, private readonly bank: BankService, private readonly stitch: StitchService, private readonly config: ConfigService, private readonly delivery: DeliveryService) {}
+  constructor(private readonly prisma: PrismaService, private readonly bank: BankService, private readonly stitch: StitchService, private readonly config: ConfigService, private readonly delivery: DeliveryService, @Optional() private readonly paystack?: PaystackService) {}
 
   private payoutAmounts(grossCents: number) {
     const basisPoints = this.config.get<number>('PLATFORM_FEE_BPS', 0);
@@ -86,7 +87,7 @@ export class PayoutService {
 
   @Cron('*/30 * * * * *')
   async scheduleEligiblePayouts() {
-    if (this.config.get<string>('STITCH_MODE') !== 'real' || this.config.get<string>('STITCH_PAYOUTS_ENABLED') !== 'true') return;
+    if (this.config.get<string>('PROVIDER_PAYOUTS_MODE', 'manual') !== 'automatic' || this.config.get<string>('STITCH_MODE') !== 'real' || this.config.get<string>('STITCH_PAYOUTS_ENABLED') !== 'true') return;
     const hours = this.config.get<number>('ESCROW_AUTO_RELEASE_HOURS', 72);
     const cutoff = new Date(Date.now() - hours * 60 * 60_000);
     const candidates = await this.prisma.escrowTransaction.findMany({
@@ -466,8 +467,10 @@ export class PayoutService {
       refund = await this.prisma.refundTransfer.create({ data: { disputeId: dispute.id, escrowId: escrow.id, jobId: escrow.jobId, nonce, amountCents: escrow.amountCents, currency: escrow.currency, status: 'SUBMITTING' } });
     }
     try {
-      const result = await this.stitch.createRefund({ paymentRequestId: payment.providerReference, amountCents: refund.amountCents, currency: refund.currency, nonce, reason: 'requested_by_user' });
-      await this.prisma.refundTransfer.update({ where: { id: refund.id }, data: { providerReference: result.providerReference, status: result.status === 'RefundCompleted' ? 'SETTLED' : 'SUBMITTED' } });
+      const result = payment.provider === 'paystack'
+        ? await this.paystack!.createRefund({ transactionReference: payment.providerReference, amountCents: refund.amountCents, currency: refund.currency })
+        : await this.stitch.createRefund({ paymentRequestId: payment.providerReference, amountCents: refund.amountCents, currency: refund.currency, nonce, reason: 'requested_by_user' });
+      await this.prisma.refundTransfer.update({ where: { id: refund.id }, data: { providerReference: result.providerReference, status: ['RefundCompleted', 'processed'].includes(result.status) ? 'SETTLED' : 'SUBMITTED' } });
       await this.prisma.auditEvent.create({ data: { userId: actorId, action: 'DISPUTE_REFUND_SUBMITTED', resourceType: 'Dispute', resourceId: dispute.id, metadata: { refundTransferId: refund.id, providerReference: result.providerReference, reason: reason.slice(0, 300) } } });
       if (result.status === 'RefundCompleted') await this.settleRefund(refund.id, result.providerReference);
       return { accepted: true, status: result.status, message: 'Refund request submitted; the dispute closes only after provider-confirmed settlement.' };
