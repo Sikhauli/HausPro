@@ -8,13 +8,28 @@ describe('PayoutService release guard', () => {
     await service.scheduleEligiblePayouts();
     expect(prisma.escrowTransaction.findMany).not.toHaveBeenCalled();
   });
+  it('does not submit queued transfers when payout mode is manual', async () => {
+    const prisma = { payoutTransfer: { findMany: jest.fn(), updateMany: jest.fn() } } as any;
+    const config = { get: (key: string, fallback?: string) =>
+      key === 'PROVIDER_PAYOUTS_MODE' ? 'manual' :
+      key === 'STITCH_MODE' ? 'real' :
+      key === 'STITCH_PAYOUTS_ENABLED' ? 'true' : fallback,
+    } as any;
+    const service = new PayoutService(prisma, {} as any, {} as any, config, {} as any);
+
+    await service.processQueuedPayouts();
+
+    expect(prisma.payoutTransfer.findMany).not.toHaveBeenCalled();
+    expect(prisma.payoutTransfer.updateMany).not.toHaveBeenCalled();
+  });
+
 });
 
 
 describe('PayoutService ambiguous provider submission recovery', () => {
   const config = { get: (key: string, fallback?: string) =>
     key === 'STITCH_MODE' ? 'real' :
-    key === 'STITCH_PAYOUTS_ENABLED' ? 'true' : fallback,
+    key === 'STITCH_PAYOUTS_ENABLED' ? 'true' : key === 'PROVIDER_PAYOUTS_MODE' ? 'automatic' : fallback,
   } as any;
 
   it('does not automatically requeue a stale SUBMITTING transfer', async () => {

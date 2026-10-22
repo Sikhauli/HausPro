@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Cron } from '@nestjs/schedule';
 import { EscrowStatus, JobStatus, Role, Prisma } from '@prisma/client';
@@ -6,6 +6,7 @@ import { randomUUID } from 'crypto';
 import { BankService } from '../bank/bank.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { StitchService } from './stitch.service';
+import { PaystackService } from './paystack.service';
 import { DeliveryService } from '../delivery/delivery.service';
 
 const RESTORABLE_ESCROW_STATUSES: EscrowStatus[] = [
@@ -17,7 +18,7 @@ const RESTORABLE_ESCROW_STATUSES: EscrowStatus[] = [
 @Injectable()
 export class PayoutService {
   private readonly logger = new Logger(PayoutService.name);
-  constructor(private readonly prisma: PrismaService, private readonly bank: BankService, private readonly stitch: StitchService, private readonly config: ConfigService, private readonly delivery: DeliveryService) {}
+  constructor(private readonly prisma: PrismaService, private readonly bank: BankService, private readonly stitch: StitchService, private readonly config: ConfigService, private readonly delivery: DeliveryService, @Optional() private readonly paystack?: PaystackService) {}
 
   private payoutAmounts(grossCents: number) {
     const basisPoints = this.config.get<number>('PLATFORM_FEE_BPS', 0);
@@ -86,7 +87,7 @@ export class PayoutService {
 
   @Cron('*/30 * * * * *')
   async scheduleEligiblePayouts() {
-    if (this.config.get<string>('STITCH_MODE') !== 'real' || this.config.get<string>('STITCH_PAYOUTS_ENABLED') !== 'true') return;
+    if (this.config.get<string>('PROVIDER_PAYOUTS_MODE', 'manual') !== 'automatic' || this.config.get<string>('STITCH_MODE') !== 'real' || this.config.get<string>('STITCH_PAYOUTS_ENABLED') !== 'true') return;
     const hours = this.config.get<number>('ESCROW_AUTO_RELEASE_HOURS', 72);
     const cutoff = new Date(Date.now() - hours * 60 * 60_000);
     const candidates = await this.prisma.escrowTransaction.findMany({
@@ -170,7 +171,7 @@ export class PayoutService {
   async processQueuedPayouts() {
     // Never blindly requeue an ambiguous provider submission: Stitch may have accepted
     // it before the network timed out. Reconciliation must resolve it by stable nonce first.
-    if (this.config.get<string>('STITCH_MODE') !== 'real' || this.config.get<string>('STITCH_PAYOUTS_ENABLED') !== 'true') return;
+    if (this.config.get<string>('PROVIDER_PAYOUTS_MODE', 'manual') !== 'automatic' || this.config.get<string>('STITCH_MODE') !== 'real' || this.config.get<string>('STITCH_PAYOUTS_ENABLED') !== 'true') return;
     const transfers = await this.prisma.payoutTransfer.findMany({ where: { status: 'QUEUED', nextAttemptAt: { lte: new Date() } }, take: 10, orderBy: { createdAt: 'asc' } });
     let bankMap: Record<string, string> = {};
     try { const raw = JSON.parse(this.config.get<string>('STITCH_BANK_ID_MAP_JSON', '{}')) as Record<string, string>; bankMap = Object.fromEntries(Object.entries(raw).map(([key, value]) => [key.trim().toLowerCase(), value])); } catch { bankMap = {}; }
@@ -392,6 +393,7 @@ export class PayoutService {
 
   async resolveDisputeRelease(actorId: string, disputeId: string, note: string) {
     await this.ensureAdmin(actorId);
+    if (this.config.get<string>('PROVIDER_PAYOUTS_MODE', 'manual') !== 'automatic') throw new BadRequestException('Provider payouts are in manual mode; do not submit a transfer through the API');
     if (this.config.get<string>('STITCH_MODE') !== 'real' || this.config.get<string>('STITCH_PAYOUTS_ENABLED') !== 'true') throw new BadRequestException('Real Stitch payouts must be configured before resolving a dispute by release');
     const dispute = await this.prisma.dispute.findUnique({ where: { id: disputeId }, include: { job: { include: { escrow: true } } } });
     const escrow = dispute?.job.escrow;
@@ -453,7 +455,7 @@ export class PayoutService {
     const escrow = dispute?.job.escrow;
     const payment = escrow?.paymentIntent;
     if (!dispute || !escrow || !payment || dispute.status !== 'UNDER_REVIEW' || escrow.status !== EscrowStatus.DISPUTED) throw new BadRequestException('Dispute must be under review with unsettled disputed escrow');
-    if (this.config.get<string>('STITCH_MODE') !== 'real' || payment.provider !== 'stitch' || !payment.providerReference || payment.status !== 'PAID') throw new BadRequestException('A real, provider-confirmed Stitch payment is required before refunding');
+    if ((payment.provider === 'stitch' && this.config.get<string>('STITCH_MODE') !== 'real') || payment.provider !== this.config.get<string>('PAYMENT_PROVIDER', 'stitch') || !payment.providerReference || payment.status !== 'PAID') throw new BadRequestException('A provider-confirmed payment matching the configured payment provider is required before refunding');
     const existingPayout = await this.prisma.payoutTransfer.findUnique({ where: { escrowId: escrow.id } });
     if (existingPayout && !['FAILED', 'BLOCKED_CONFIG'].includes(existingPayout.status)) throw new BadRequestException('A payout is not in a confirmed-failure state; reconcile it before issuing a refund');
     if (!(await this.requireSecondApproval(actorId, dispute, escrow.amountCents, 'REFUND'))) return { accepted: false, requiresSecondApproval: true, message: 'First approval recorded. A different administrator must approve this refund.' };
@@ -466,10 +468,12 @@ export class PayoutService {
       refund = await this.prisma.refundTransfer.create({ data: { disputeId: dispute.id, escrowId: escrow.id, jobId: escrow.jobId, nonce, amountCents: escrow.amountCents, currency: escrow.currency, status: 'SUBMITTING' } });
     }
     try {
-      const result = await this.stitch.createRefund({ paymentRequestId: payment.providerReference, amountCents: refund.amountCents, currency: refund.currency, nonce, reason: 'requested_by_user' });
-      await this.prisma.refundTransfer.update({ where: { id: refund.id }, data: { providerReference: result.providerReference, status: result.status === 'RefundCompleted' ? 'SETTLED' : 'SUBMITTED' } });
+      const result = payment.provider === 'paystack'
+        ? await this.paystack!.createRefund({ transactionReference: payment.providerReference, amountCents: refund.amountCents, currency: refund.currency })
+        : await this.stitch.createRefund({ paymentRequestId: payment.providerReference, amountCents: refund.amountCents, currency: refund.currency, nonce, reason: 'requested_by_user' });
+      await this.prisma.refundTransfer.update({ where: { id: refund.id }, data: { providerReference: result.providerReference, status: ['RefundCompleted', 'processed'].includes(result.status) ? 'SETTLED' : 'SUBMITTED' } });
       await this.prisma.auditEvent.create({ data: { userId: actorId, action: 'DISPUTE_REFUND_SUBMITTED', resourceType: 'Dispute', resourceId: dispute.id, metadata: { refundTransferId: refund.id, providerReference: result.providerReference, reason: reason.slice(0, 300) } } });
-      if (result.status === 'RefundCompleted') await this.settleRefund(refund.id, result.providerReference);
+      if (['RefundCompleted', 'processed'].includes(result.status)) await this.settleRefund(refund.id, result.providerReference);
       return { accepted: true, status: result.status, message: 'Refund request submitted; the dispute closes only after provider-confirmed settlement.' };
     } catch (error) {
       await this.prisma.refundTransfer.update({ where: { id: refund.id }, data: { status: 'NEEDS_REVIEW', failureReason: error instanceof Error ? error.message.slice(0, 400) : 'Provider response uncertain' } });
@@ -479,6 +483,7 @@ export class PayoutService {
 
   @Cron('*/5 * * * *')
   async reconcileSubmittedRefunds() {
+    if (this.config.get<string>('PAYMENT_PROVIDER', 'stitch') === 'paystack') return; // Paystack refund outcomes are confirmed by signed refund webhooks; reconcile unresolved cases manually.
     if (this.config.get<string>('STITCH_MODE') !== 'real') return;
     const stale = await this.prisma.refundTransfer.findMany({ where: { status: { in: ['SUBMITTING', 'SUBMITTED', 'PAUSED', 'NEEDS_REVIEW'] }, updatedAt: { lt: new Date(Date.now() - 60_000) } }, take: 25, orderBy: { updatedAt: 'asc' } });
     for (const refund of stale) {

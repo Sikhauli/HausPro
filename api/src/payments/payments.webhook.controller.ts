@@ -3,7 +3,7 @@ import { RawBodyRequest } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Request } from 'express';
 import { Webhook } from 'svix';
-import { createHmac, createHash } from 'crypto';
+import { createHmac, createHash, timingSafeEqual } from 'crypto';
 import { PaymentsService } from './payments.service';
 import { PayoutService } from './payout.service';
 
@@ -88,4 +88,64 @@ export class PaymentsWebhookController {
     const signature = createHmac('sha256', internalSecret).update(raw).digest('hex');
     return this.payments.handleProviderWebhook(raw, signature);
   }
+
+  /** Paystack signs the exact raw request body with HMAC-SHA512 using the secret key. */
+  @Post('paystack')
+  @HttpCode(200)
+  async receivePaystack(
+    @Req() request: RawBodyRequest<Request>,
+    @Headers('x-paystack-signature') signature?: string,
+  ) {
+    const secretKey = this.config.get<string>('PAYSTACK_SECRET_KEY');
+    const rawBody = request.rawBody;
+    if (!secretKey || !rawBody || !signature) {
+      throw new ForbiddenException('Paystack webhook signature configuration or header is missing');
+    }
+    const expected = createHmac('sha512', secretKey).update(rawBody).digest('hex');
+    const provided = Buffer.from(signature.trim().toLowerCase(), 'hex');
+    const expectedBuffer = Buffer.from(expected, 'hex');
+    if (provided.length !== expectedBuffer.length || !timingSafeEqual(provided, expectedBuffer)) {
+      throw new ForbiddenException('Invalid Paystack webhook signature');
+    }
+
+    let payload: AnyRecord;
+    try { payload = JSON.parse(rawBody.toString('utf8')) as AnyRecord; }
+    catch { throw new BadRequestException('Invalid Paystack webhook JSON'); }
+
+    const eventName = String(payload?.event || '');
+    const data = payload?.data || {};
+    if (eventName.startsWith('refund.')) {
+      const rawStatus = String(data.status || eventName.slice('refund.'.length)).toLowerCase();
+      const mappedStatus = rawStatus === 'processed' ? 'RefundCompleted'
+        : rawStatus === 'failed' ? 'RefundError'
+        : rawStatus === 'needs-attention' ? 'RefundPaused'
+        : rawStatus === 'pending' ? 'RefundPending' : 'RefundSubmitted';
+      if (data.id == null) return { received: true, ignored: true };
+      return this.payouts.handleProviderRefund({
+        providerReference: String(data.id),
+        status: mappedStatus,
+        reason: String(data.message || ''),
+      });
+    }
+    if (eventName !== 'charge.success') return { received: true, ignored: true, event: eventName };
+    const reference = String(data.reference || '');
+    const amountCents = Number(data.amount);
+    const currency = String(data.currency || '').toUpperCase();
+    if (!reference || reference.length > 255 || !Number.isSafeInteger(amountCents) || amountCents <= 0 || currency !== 'ZAR') {
+      throw new BadRequestException('Paystack success event has invalid reference, amount, or currency');
+    }
+    const internalSecret = this.config.get<string>('PAYMENT_WEBHOOK_SECRET');
+    if (!internalSecret || internalSecret.length < 32) {
+      throw new ForbiddenException('Internal payment event secret is not configured');
+    }
+    const canonical = {
+      eventId: `paystack_charge_success_${String(data.id || reference)}_${reference}`.slice(0, 255),
+      type: 'payment.succeeded',
+      data: { externalReference: reference, providerReference: reference, amountCents, currency, status: String(data.status || 'success') },
+    };
+    const canonicalRaw = Buffer.from(JSON.stringify(canonical));
+    const internalSignature = createHmac('sha256', internalSecret).update(canonicalRaw).digest('hex');
+    return this.payments.handleProviderWebhook(canonicalRaw, internalSignature, 'paystack', 'sha256', internalSecret);
+  }
+
 }
