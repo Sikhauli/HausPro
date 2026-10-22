@@ -1,0 +1,125 @@
+# Base44 sandbox development stack for Haus Pro.
+#
+# Runs the cloned source (never a prebuilt image) with live-reload dev servers:
+#   web  -> Expo Router web dev server (Metro) ...... host port 3000 (preview entry)
+#   api  -> NestJS `start:dev` (nest --watch) ....... host port 8000
+#   db   -> PostgreSQL 16 .......................... internal only
+#
+# See AGENTS.md for the runbook and verification steps.
+
+name: hauspro
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: hauspro
+      POSTGRES_PASSWORD: hauspro_dev_password
+      POSTGRES_DB: hauspro
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U hauspro -d hauspro"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+    restart: on-failure
+    labels:
+      base44.project: "PostgreSQL"
+      base44.kind: "infra"
+
+  api:
+    image: node:22-bookworm-slim
+    working_dir: /app
+    volumes:
+      - ./api:/app
+    ports:
+      - "8000:3000"
+    env_file:
+      - ./.env.base44-defaults   # development placeholders (committed)
+      - /run/base44/app.env      # platform-delivered secrets — always last, always wins
+    environment:
+      # Local compose infrastructure credentials (generated here, never external secrets).
+      - DATABASE_URL=postgresql://hauspro:hauspro_dev_password@db:5432/hauspro?schema=public
+      # Browser origins allowed to call the API: the preview origin (port 3000) and
+      # local Metro/Expo ports. Values are referenced from the environment, never hardcoded.
+      - CORS_ORIGINS=http://localhost:3000,http://localhost:8081,http://localhost:19006,https://3000-${BASE44_PUBLIC_HOST_SUFFIX}
+      - PORT=3000
+      - NODE_ENV=development
+      - UPLOAD_DIR=./storage
+      - CHOKIDAR_USEPOLLING=1
+    depends_on:
+      db:
+        condition: service_healthy
+    # Install from the lockfile on every start (mounts are in place), then apply
+    # migrations and run the watch-mode dev server.
+    command:
+      - sh
+      - -ec
+      - |
+        npm ci --no-audit --no-fund
+        npx prisma generate
+        npx prisma migrate deploy
+        exec npm run start:dev
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          node -e "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 300s
+    restart: on-failure
+    labels:
+      base44.project: "Haus Pro API"
+      base44.kind: "api"
+      base44.port: "8000"
+      base44.docs: "/docs"
+
+  web:
+    image: node:22-bookworm-slim
+    working_dir: /app
+    volumes:
+      - ./mobile:/app
+    ports:
+      - "3000:8081"
+    env_file:
+      - ./.env.base44-defaults
+      - /run/base44/app.env
+    environment:
+      # The browser reaches the API on its own public host, so the client must be
+      # told the absolute API base URL at bundle time.
+      - EXPO_PUBLIC_API_URL=https://8000-${BASE44_PUBLIC_HOST_SUFFIX}/api
+      # NOTE: do not set CI=1 here — Expo CLI would run Metro in CI mode, which
+      # disables file watching and live reload. It starts non-interactively anyway.
+      - EXPO_NO_TELEMETRY=1
+      - WATCHMAN_DISABLE=1
+      - CHOKIDAR_USEPOLLING=1
+    depends_on:
+      api:
+        condition: service_started
+    command:
+      - sh
+      - -ec
+      - |
+        npm ci --legacy-peer-deps --no-audit --no-fund
+        exec npx expo start --web --port 8081
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          node -e "fetch('http://127.0.0.1:8081/').then(r=>r.text()).then(t=>process.exit(t.includes('<!DOCTYPE html>')||t.includes('<!doctype html>')?0:1)).catch(()=>process.exit(1))"
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 240s
+    restart: on-failure
+    labels:
+      base44.project: "Haus Pro Mobile (web)"
+      base44.kind: "web"
+      base44.port: "3000"
+
+volumes:
+  db-data:
