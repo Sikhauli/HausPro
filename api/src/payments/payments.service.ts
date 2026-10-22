@@ -192,7 +192,7 @@ export class PaymentsService {
     } catch (error) {
       // In real mode the provider may have accepted the request before a timeout.
       // Keep the attempt PROCESSING for reconciliation instead of creating a duplicate.
-      if (selectedProvider !== 'stitch' || this.config.get<string>('STITCH_MODE') !== 'real') {
+      if (selectedProvider === 'stitch' && this.config.get<string>('STITCH_MODE') !== 'real') {
         await this.prisma.$transaction(async (tx) => {
           await tx.paymentAttempt.updateMany({ where: { id: attempt.id, status: 'PROCESSING' }, data: { status: 'FAILED' } });
           await tx.paymentIntent.updateMany({ where: { id: paymentIntent.id, status: PaymentStatus.PROCESSING, checkoutUrl: null }, data: { status: PaymentStatus.FAILED } });
@@ -533,7 +533,7 @@ export class PaymentsService {
    * It is deliberately unavailable in production and verifies ownership.
    */
   async mockConfirm(userId: string, id: string) {
-    if (this.config.get<string>('NODE_ENV') === 'production' || this.config.get<string>('STITCH_MODE') !== 'mock') {
+    if (this.config.get<string>('NODE_ENV') === 'production' || this.config.get<string>('PAYMENT_PROVIDER', 'stitch') !== 'stitch' || this.config.get<string>('STITCH_MODE') !== 'mock') {
       throw new ForbiddenException('Mock payments are disabled unless STITCH_MODE=mock');
     }
 
