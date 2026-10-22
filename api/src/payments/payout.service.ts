@@ -393,6 +393,7 @@ export class PayoutService {
 
   async resolveDisputeRelease(actorId: string, disputeId: string, note: string) {
     await this.ensureAdmin(actorId);
+    if (this.config.get<string>('PROVIDER_PAYOUTS_MODE', 'manual') !== 'automatic') throw new BadRequestException('Provider payouts are in manual mode; do not submit a transfer through the API');
     if (this.config.get<string>('STITCH_MODE') !== 'real' || this.config.get<string>('STITCH_PAYOUTS_ENABLED') !== 'true') throw new BadRequestException('Real Stitch payouts must be configured before resolving a dispute by release');
     const dispute = await this.prisma.dispute.findUnique({ where: { id: disputeId }, include: { job: { include: { escrow: true } } } });
     const escrow = dispute?.job.escrow;
