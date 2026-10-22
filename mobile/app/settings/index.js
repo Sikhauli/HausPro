@@ -125,7 +125,7 @@ export default function Settings() {
             title="Profile"
             value="Name, contact, avatar"
             accessibilityHint="Opens your profile settings"
-            onPress={() => r.push('/(tabs-client)/profile')}
+            onPress={() => r.push('/settings/profile')}
           />
 
           <RowDivider C={C} />
