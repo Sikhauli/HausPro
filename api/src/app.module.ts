@@ -58,7 +58,7 @@ import { UploadsModule } from './uploads/uploads.module';
         }),
 
         PAYMENT_PROVIDER: Joi.string().valid('stitch', 'paystack').default('stitch'),
-        PAYSTACK_SECRET_KEY: Joi.string().empty('').when('PAYMENT_PROVIDER', { is: 'paystack', then: Joi.required(), otherwise: Joi.optional() }),
+        PAYSTACK_SECRET_KEY: Joi.string().empty('').pattern(/^sk_test_/).when('PAYMENT_PROVIDER', { is: 'paystack', then: Joi.required(), otherwise: Joi.optional() }),
         PAYSTACK_CALLBACK_URL: Joi.string().empty('').uri().optional(),
         PROVIDER_PAYOUTS_MODE: Joi.string().valid('manual', 'automatic').default('manual'),
 
