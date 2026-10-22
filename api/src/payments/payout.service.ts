@@ -454,7 +454,7 @@ export class PayoutService {
     const escrow = dispute?.job.escrow;
     const payment = escrow?.paymentIntent;
     if (!dispute || !escrow || !payment || dispute.status !== 'UNDER_REVIEW' || escrow.status !== EscrowStatus.DISPUTED) throw new BadRequestException('Dispute must be under review with unsettled disputed escrow');
-    if (this.config.get<string>('STITCH_MODE') !== 'real' || payment.provider !== 'stitch' || !payment.providerReference || payment.status !== 'PAID') throw new BadRequestException('A real, provider-confirmed Stitch payment is required before refunding');
+    if ((payment.provider === 'stitch' && this.config.get<string>('STITCH_MODE') !== 'real') || payment.provider !== this.config.get<string>('PAYMENT_PROVIDER', 'stitch') || !payment.providerReference || payment.status !== 'PAID') throw new BadRequestException('A provider-confirmed payment matching the configured payment provider is required before refunding');
     const existingPayout = await this.prisma.payoutTransfer.findUnique({ where: { escrowId: escrow.id } });
     if (existingPayout && !['FAILED', 'BLOCKED_CONFIG'].includes(existingPayout.status)) throw new BadRequestException('A payout is not in a confirmed-failure state; reconcile it before issuing a refund');
     if (!(await this.requireSecondApproval(actorId, dispute, escrow.amountCents, 'REFUND'))) return { accepted: false, requiresSecondApproval: true, message: 'First approval recorded. A different administrator must approve this refund.' };
@@ -472,7 +472,7 @@ export class PayoutService {
         : await this.stitch.createRefund({ paymentRequestId: payment.providerReference, amountCents: refund.amountCents, currency: refund.currency, nonce, reason: 'requested_by_user' });
       await this.prisma.refundTransfer.update({ where: { id: refund.id }, data: { providerReference: result.providerReference, status: ['RefundCompleted', 'processed'].includes(result.status) ? 'SETTLED' : 'SUBMITTED' } });
       await this.prisma.auditEvent.create({ data: { userId: actorId, action: 'DISPUTE_REFUND_SUBMITTED', resourceType: 'Dispute', resourceId: dispute.id, metadata: { refundTransferId: refund.id, providerReference: result.providerReference, reason: reason.slice(0, 300) } } });
-      if (result.status === 'RefundCompleted') await this.settleRefund(refund.id, result.providerReference);
+      if (['RefundCompleted', 'processed'].includes(result.status)) await this.settleRefund(refund.id, result.providerReference);
       return { accepted: true, status: result.status, message: 'Refund request submitted; the dispute closes only after provider-confirmed settlement.' };
     } catch (error) {
       await this.prisma.refundTransfer.update({ where: { id: refund.id }, data: { status: 'NEEDS_REVIEW', failureReason: error instanceof Error ? error.message.slice(0, 400) : 'Provider response uncertain' } });
