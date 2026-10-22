@@ -16,3 +16,18 @@ Running log of engineering decisions made outside the obvious. Each entry: conte
 - **Context:** The audit is a static read plus targeted greps; no dependency-backed typecheck/build/test was run in Phase 0 (the sandbox stack runs, but full CI-equivalent runs are Phase 1's first deliverable).
 - **Decision:** Workflow verdicts in `docs/AUDIT.md` cite code evidence and mark provider-dependent legs (real Stitch, push delivery) as untested rather than "working".
 - **Consequence:** Phase 1 begins by making CI prove what the audit could only read.
+
+## D4 — Job work-images & quote time-estimates (2026-10-22)
+- **Context:** Clients could not attach reference photos when posting a job; quotes carried no time estimate, so clients compared price only.
+- **Decision:** `JobAsset` model + `POST /jobs/:id/images` (client-owned jobs only, JPEG/PNG/WebP, 6-image cap) and an optional `estimatedHours` on `Quote` (idempotent re-quotes update in place, `Idempotency-Key` protected). The mobile post-job screen picks photos with `expo-image-picker`; the quote screen collects an optional estimate.
+- **Consequence:** DB migration `20261022223639_job_assets_portfolio_quotes`. Assets are served only via short-lived signed URLs; the job detail screen renders a tappable gallery and quote cards show the estimate.
+
+## D5 — Professional portfolios (2026-10-22)
+- **Context:** Pros had no way to showcase previous work, forcing clients to judge on price alone.
+- **Decision:** `PortfolioItem` model + `PortfolioModule` (`GET /portfolio/me`, `GET /portfolio/pro/:proId` any authenticated user; `POST /portfolio` and `DELETE /portfolio/:id` PRO-only, owner-checked, 24-item cap, same upload hardening as verification assets). One screen serves both modes: `/portfolio/[proId]` shows the add/remove form to the owner and a read-only gallery to everyone else. Entry points: "View portfolio" on quote cards (quotes list) and "My portfolio" in Settings for pros.
+- **Consequence:** Portfolio photos are storage paths signed per-read; nothing is publicly listable.
+
+## D6 — Verification flow documented as a design (2026-10-22)
+- **Context:** The verification wizard already worked end-to-end (gate → ID → selfie → phone OTP → skills → review → admin decision) but existed only as code.
+- **Decision:** Capture the flow, statuses and hardening in `docs/VERIFICATION-FLOW.md` as the reference design, rather than re-plumbing working screens. The dev OTP remains response-exposed only under `NODE_ENV ∈ {development, test}` **and** `DEV_EXPOSE_OTP=true` (forced false in production).
+- **Consequence:** Future verification changes (e.g. automated ID checks) have a stated contract to evolve against.

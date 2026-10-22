@@ -446,6 +446,57 @@ const styles = StyleSheet.create({
     lineHeight: 15,
   },
 
+  /* Work photos */
+  imagesBlock: {
+    gap: 10,
+  },
+  imagesLabel: {
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 1.2,
+  },
+  thumbsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 10,
+  },
+  thumbWrap: {
+    width: 76,
+    height: 76,
+  },
+  thumb: {
+    width: 76,
+    height: 76,
+    borderRadius: 12,
+  },
+  thumbRemove: {
+    position: 'absolute',
+    top: -7,
+    right: -7,
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    backgroundColor: '#111827',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(255,255,255,0.55)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  thumbAdd: {
+    width: 76,
+    height: 76,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderStyle: 'dashed',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
+  },
+  thumbAddText: {
+    fontSize: 10,
+    fontWeight: '600',
+  },
+
   /* Sticky CTA */
   ctaBar: {
     position: 'absolute',

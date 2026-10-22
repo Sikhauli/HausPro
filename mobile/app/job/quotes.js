@@ -109,6 +109,8 @@ export default function AllQuotes() {
       }[status.tone] || C.info;
       const amountCents = Number(item.amount_cents ?? item.amountCents ?? 0);
       const amount = formatMoney(amountCents / 100);
+      const estimatedHours = Number(item.estimatedHours ?? item.estimated_hours ?? 0) || null;
+      const proId = item.pro_id || item.proId || item.pro?.id;
       const proName =
         item.pro_name ||
         item.pro?.profile?.fullName ||
@@ -167,6 +169,11 @@ export default function AllQuotes() {
             <View style={styles.amountBlock}>
               <Text style={[styles.amountEyebrow, { color: C.muted }]}>QUOTE</Text>
               <Text style={[styles.amount, { color: C.text }]}>{amount}</Text>
+              {!!estimatedHours && (
+                <Text style={[styles.amountEstimate, { color: C.muted }]}>
+                  ≈ {estimatedHours}h work
+                </Text>
+              )}
             </View>
           </View>
 
@@ -178,6 +185,25 @@ export default function AllQuotes() {
             <Text style={[styles.proName, { color: C.text }]} numberOfLines={1}>
               {proName}
             </Text>
+            {!!proId && (
+              <Pressable
+                onPress={(e) => {
+                  if (e && e.stopPropagation) e.stopPropagation();
+                  r.push(`/portfolio/${proId}`);
+                }}
+                accessibilityRole="button"
+                accessibilityLabel={`View ${proName}'s portfolio`}
+                style={({ pressed }) => [
+                  styles.portfolioLink,
+                  { borderColor: C.border, opacity: pressed ? 0.7 : 1 },
+                ]}
+              >
+                <Ionicons name="images-outline" size={11} color={C.primary} />
+                <Text style={[styles.portfolioLinkText, { color: C.primary }]}>
+                  View portfolio
+                </Text>
+              </Pressable>
+            )}
           </View>
 
           {/* Message */}
@@ -508,6 +534,7 @@ const styles = StyleSheet.create({
   amountBlock: { alignItems: 'flex-end', gap: 3 },
   amountEyebrow: { fontSize: 9.5, fontWeight: '800', letterSpacing: 1.2 },
   amount: { fontSize: 20, fontWeight: '800', letterSpacing: -0.5 },
+  amountEstimate: { fontSize: 10.5, fontWeight: '700' },
 
   proRow: {
     flexDirection: 'row',
@@ -525,6 +552,16 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   proName: { flex: 1, fontSize: 12.5, fontWeight: '700' },
+  portfolioLink: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: 999,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+  },
+  portfolioLinkText: { fontSize: 10.5, fontWeight: '700' },
 
   message: { fontSize: 12.5, lineHeight: 17, marginTop: 10 },
   cardFoot: {

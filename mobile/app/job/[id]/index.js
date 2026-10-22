@@ -1,6 +1,6 @@
 import React, { useEffect, useState, useCallback, useMemo } from 'react';
 import {
-  View, Text, StyleSheet, ScrollView, Pressable, ActivityIndicator, Alert,
+  View, Text, StyleSheet, ScrollView, Pressable, ActivityIndicator, Alert, Image,
 } from 'react-native';
 import { useLocalSearchParams, useRouter, useFocusEffect } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -46,6 +46,7 @@ export default function JobDetail() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [chatLoading, setChatLoading] = useState(false);
+  const [previewAsset, setPreviewAsset] = useState(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -254,6 +255,45 @@ export default function JobDetail() {
             </Text>
           )}
         </View>
+
+        {/* ── Work photos attached by the client ── */}
+        {job.assets?.length > 0 && (
+          <>
+            <SectionHead title="Work photos" count={job.assets.length} C={C} />
+            {previewAsset && (
+              <Image
+                source={{ uri: previewAsset.url }}
+                style={styles.photoFull}
+                accessibilityLabel="Work photo, enlarged"
+              />
+            )}
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.photoStrip}
+            >
+              {job.assets.map((a) => {
+                const active = previewAsset?.id === a.id;
+                return (
+                  <Pressable
+                    key={a.id}
+                    onPress={() => setPreviewAsset(active ? null : a)}
+                    accessibilityRole="button"
+                    accessibilityLabel={active ? 'Hide work photo' : 'View work photo'}
+                  >
+                    <Image
+                      source={{ uri: a.url }}
+                      style={[
+                        styles.photoThumb,
+                        { borderColor: active ? C.primary : C.border },
+                      ]}
+                    />
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+          </>
+        )}
 
         {/* ── CLIENT owner: open job ── */}
         {isOwner && quotable && (
@@ -585,6 +625,11 @@ function QuoteCard({ quote, canAccept, onAccept, isMine, muted, statusOverride, 
             {isMine ? 'You' : proName}
           </Text>
           <Text style={[styles.price, { color: C.text }]}>R {amount.toFixed(2)}</Text>
+          {!!quote.estimatedHours && (
+            <Text style={[styles.quoteEstimate, { color: C.muted }]}>
+              ≈ {quote.estimatedHours}h estimated
+            </Text>
+          )}
         </View>
         {!!status && <StatusPill tone={status.tone} label={status.label} />}
       </View>
@@ -687,6 +732,20 @@ const styles = StyleSheet.create({
   root: { flex: 1 },
   scroll: { paddingHorizontal: SP[7], paddingTop: SP[6] },
 
+  photoStrip: { gap: SP[3], paddingVertical: SP[2] },
+  photoThumb: {
+    width: 92,
+    height: 92,
+    borderRadius: R.md,
+    borderWidth: 2,
+  },
+  photoFull: {
+    width: '100%',
+    height: 220,
+    borderRadius: R.md,
+    marginBottom: SP[4],
+  },
+
   center: {
     flex: 1, alignItems: 'center', justifyContent: 'center',
     padding: SP[9], gap: SP[5],
@@ -750,6 +809,11 @@ const styles = StyleSheet.create({
   price: {
     fontSize: T.price.s, lineHeight: T.price.lh,
     fontWeight: T.price.w, letterSpacing: T.price.tk,
+    marginTop: SP[1],
+  },
+  quoteEstimate: {
+    fontSize: T.micro.s, lineHeight: T.micro.lh,
+    fontWeight: T.micro.w, letterSpacing: 0.4,
     marginTop: SP[1],
   },
   quoteMessage: {
