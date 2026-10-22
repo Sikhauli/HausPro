@@ -20,7 +20,7 @@ export class PaystackService {
 
   private get secretKey(): string {
     const key = this.config.get<string>('PAYSTACK_SECRET_KEY');
-    if (!key) throw new ServiceUnavailableException('Paystack test secret key is not configured');
+    if (!key || !key.startsWith('sk_test_')) throw new ServiceUnavailableException('A Paystack test secret key (sk_test_) is required for this staging integration');
     return key;
   }
 
