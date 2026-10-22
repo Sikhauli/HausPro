@@ -171,7 +171,7 @@ export class PayoutService {
   async processQueuedPayouts() {
     // Never blindly requeue an ambiguous provider submission: Stitch may have accepted
     // it before the network timed out. Reconciliation must resolve it by stable nonce first.
-    if (this.config.get<string>('STITCH_MODE') !== 'real' || this.config.get<string>('STITCH_PAYOUTS_ENABLED') !== 'true') return;
+    if (this.config.get<string>('PROVIDER_PAYOUTS_MODE', 'manual') !== 'automatic' || this.config.get<string>('STITCH_MODE') !== 'real' || this.config.get<string>('STITCH_PAYOUTS_ENABLED') !== 'true') return;
     const transfers = await this.prisma.payoutTransfer.findMany({ where: { status: 'QUEUED', nextAttemptAt: { lte: new Date() } }, take: 10, orderBy: { createdAt: 'asc' } });
     let bankMap: Record<string, string> = {};
     try { const raw = JSON.parse(this.config.get<string>('STITCH_BANK_ID_MAP_JSON', '{}')) as Record<string, string>; bankMap = Object.fromEntries(Object.entries(raw).map(([key, value]) => [key.trim().toLowerCase(), value])); } catch { bankMap = {}; }
