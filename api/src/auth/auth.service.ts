@@ -104,7 +104,13 @@ import {
       this.log.error(`password-reset-otp.deliveryFailed userId=${user.id}`);
     }
     this.log.log(`password-reset-otp.requested userId=${user.id}`);
-    return {accepted:true,...(['development','test'].includes(process.env.NODE_ENV || '')?{developmentCode:code}:{})};
+    // The OTP is never returned in the response unless the operator explicitly
+    // opts in for a non-production environment (delivery is suppressed in dev).
+    return {accepted:true,...(this.developmentOtpExposed()?{developmentCode:code}:{})};
+  }
+
+  private developmentOtpExposed() {
+    return ['development','test'].includes(process.env.NODE_ENV || '') && process.env.DEV_EXPOSE_OTP === 'true';
   }
 
   async verifyPasswordResetOtp(email:string,code:string){

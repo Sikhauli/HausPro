@@ -28,6 +28,7 @@ import { SupportModule } from './support/support.module';
 import { PreferencesModule } from './preferences/preferences.module';
 import { DeliveryModule } from './delivery/delivery.module';
 import { UploadsModule } from './uploads/uploads.module';
+import { PortfolioModule } from './portfolio/portfolio.module';
 
 @Module({
   imports: [
@@ -37,6 +38,12 @@ import { UploadsModule } from './uploads/uploads.module';
         NODE_ENV: Joi.string()
           .valid('development', 'test', 'production')
           .default('development'),
+
+        // Dev convenience only: returns OTPs in API responses when delivery is
+        // suppressed. Never set in production; ignored there regardless.
+        DEV_EXPOSE_OTP: Joi.string()
+          .valid('true', 'false')
+          .when('NODE_ENV', { is: 'production', then: Joi.valid('false').default('false'), otherwise: Joi.valid('true', 'false').default('false') }),
 
         PORT: Joi.number().default(3000),
         // Set this to the exact trusted proxy hop count for the deployment.
@@ -109,7 +116,6 @@ import { UploadsModule } from './uploads/uploads.module';
     UsersModule,
     VerificationModule,
     JobsModule,
-    UploadsModule,
     PaymentsModule,
     EscrowModule,
     DisputesModule,
@@ -124,6 +130,7 @@ import { UploadsModule } from './uploads/uploads.module';
     PreferencesModule,
     DeliveryModule,
     UploadsModule,
+    PortfolioModule,
   ],
   controllers: [HealthController, EnterpriseHealthController],
   providers: [IdempotencyService, { provide: APP_GUARD, useClass: ThrottlerGuard }],

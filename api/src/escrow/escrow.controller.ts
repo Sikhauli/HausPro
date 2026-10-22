@@ -3,6 +3,7 @@ import {
   Body,
   Controller,
   Get,
+  Headers,
   Param,
   Post,
   UploadedFile,
@@ -13,6 +14,7 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import { IsArray, IsString, IsUUID, ArrayMaxSize, ArrayMinSize, IsOptional } from 'class-validator';
 import { AuthUser, CurrentUser, JwtGuard } from '../common/auth';
 import { UploadsService } from '../uploads/uploads.service';
+import { IdempotencyService } from '../common/idempotency.service';
 import { EscrowService } from './escrow.service';
 
 class SubmitProofDto {
@@ -47,6 +49,7 @@ export class EscrowController {
   constructor(
     private readonly service: EscrowService,
     private readonly uploads: UploadsService,
+    private readonly idem: IdempotencyService,
   ) {}
 
   @Get(':id')
@@ -81,12 +84,36 @@ export class EscrowController {
 
 
   @Post('proof')
-  proof(@CurrentUser() user: AuthUser, @Body() data: SubmitProofDto) {
-    return this.service.proof(user.sub, data);
+  async proof(@CurrentUser() user: AuthUser, @Body() data: SubmitProofDto, @Headers('idempotency-key') key?: string) {
+    const route = 'POST /escrow/proof';
+    const idemKey = key?.trim();
+    const cached = await this.idem.begin(idemKey, user.sub, route, data);
+    if (cached) return cached.responseJson;
+    let out;
+    try {
+      out = await this.service.proof(user.sub, data);
+    } catch (error) {
+      try { await this.idem.abort(idemKey, user.sub, route); } catch { /* stale-key expiry is the recovery path */ }
+      throw error;
+    }
+    await this.idem.finish(idemKey, user.sub, route, 201, out);
+    return out;
   }
 
   @Post('confirm-completion')
-  confirm(@CurrentUser() user: AuthUser, @Body() data: ConfirmCompletionDto) {
-    return this.service.confirm(user.sub, data);
+  async confirm(@CurrentUser() user: AuthUser, @Body() data: ConfirmCompletionDto, @Headers('idempotency-key') key?: string) {
+    const route = 'POST /escrow/confirm-completion';
+    const idemKey = key?.trim();
+    const cached = await this.idem.begin(idemKey, user.sub, route, data);
+    if (cached) return cached.responseJson;
+    let out;
+    try {
+      out = await this.service.confirm(user.sub, data);
+    } catch (error) {
+      try { await this.idem.abort(idemKey, user.sub, route); } catch { /* stale-key expiry is the recovery path */ }
+      throw error;
+    }
+    await this.idem.finish(idemKey, user.sub, route, 201, out);
+    return out;
   }
 }

@@ -112,10 +112,14 @@ export class VerificationService {
       await this.prisma.phoneOtpCode.updateMany({ where: { userId, consumedAt: null }, data: { consumedAt: new Date() } });
       throw error;
     }
-    return { accepted: true, ...(this.configDevelopment() ? { developmentCode: code } : {}) };
+    // The OTP is never returned in the response unless the operator explicitly
+    // opts in for a non-production environment (delivery is suppressed in dev).
+    return { accepted: true, ...(this.developmentOtpExposed() ? { developmentCode: code } : {}) };
   }
 
   private configDevelopment() { return ['development', 'test'].includes(process.env.NODE_ENV || ''); }
+
+  private developmentOtpExposed() { return this.configDevelopment() && process.env.DEV_EXPOSE_OTP === 'true'; }
 
   /* ------------------------------ assets ------------------------------- */
 

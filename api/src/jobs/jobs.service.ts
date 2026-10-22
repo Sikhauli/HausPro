@@ -3,6 +3,8 @@ import {Prisma, JobStatus, PaymentStatus, QuoteStatus, Role } from '@prisma/clie
 import { PrismaService } from '../prisma/prisma.service';
 import { UploadsService } from '../uploads/uploads.service';
 
+const MAX_JOB_IMAGES = 6;
+
 @Injectable()
 export class JobsService {
   constructor(private readonly prisma: PrismaService, private readonly uploads: UploadsService) {}
@@ -72,13 +74,20 @@ export class JobsService {
         orderBy: { createdAt: 'desc' },
         skip,
         take: normalizedPageSize,
-        include: { quotes: role === Role.PRO ? { where: { proId: userId } } : true },
+        include: { quotes: role === Role.PRO ? { where: { proId: userId } } : true, assets: { orderBy: { createdAt: 'asc' } } },
       }),
       this.prisma.job.count({ where }),
     ]);
 
+    const itemsWithSignedAssets = await Promise.all(
+      items.map(async (job) => ({
+        ...job,
+        assets: await Promise.all((job.assets || []).map(async (asset) => ({ ...asset, url: await this.uploads.signedUrl(asset.url) }))),
+      })),
+    );
+
     return {
-      items,
+      items: itemsWithSignedAssets,
       page: normalizedPage,
       pageSize: normalizedPageSize,
       total,
@@ -87,7 +96,7 @@ export class JobsService {
   }
 
   async get(userId:string,role:Role,id:string){
-    const job=await this.prisma.job.findUnique({where:{id},include:{quotes:{where:role===Role.PRO?{proId:userId}:undefined,include:{pro:{select:{id:true,username:true,profile:{select:{fullName:true,avatarUrl:true,verificationStatus:true}}}}},orderBy:{amountCents:'asc'}},escrow:{include:{proofs:true}},paymentIntent:{select:{id:true,status:true,amountCents:true,currency:true,createdAt:true,updatedAt:true}}}});
+    const job=await this.prisma.job.findUnique({where:{id},include:{quotes:{where:role===Role.PRO?{proId:userId}:undefined,include:{pro:{select:{id:true,username:true,profile:{select:{fullName:true,avatarUrl:true,verificationStatus:true}}}}},orderBy:{amountCents:'asc'}},assets:{orderBy:{createdAt:'asc'}},escrow:{include:{proofs:true}},paymentIntent:{select:{id:true,status:true,amountCents:true,currency:true,createdAt:true,updatedAt:true}}}});
     if(!job)throw new NotFoundException('Job not found');
     if(role===Role.CLIENT&&job.clientId!==userId)throw new ForbiddenException();
     if(role===Role.PRO && !([JobStatus.OPEN, JobStatus.QUOTING] as JobStatus[]).includes(job.status)) {
@@ -102,7 +111,24 @@ export class JobsService {
     if (job.escrow && (role !== Role.PRO || proHasAcceptedQuote)) {
       job.escrow.proofs = await Promise.all(job.escrow.proofs.map(async (proof) => ({ ...proof, url: await this.uploads.signedUrl(proof.url) })));
     }
+    job.assets = await Promise.all((job.assets || []).map(async (asset) => ({ ...asset, url: await this.uploads.signedUrl(asset.url) })));
     return job;
+  }
+
+  /** Attach a work photo to a client-owned job (max 6, only while it can still be quoted on). */
+  async addImage(clientId: string, jobId: string, file: Express.Multer.File) {
+    const job = await this.prisma.job.findUnique({ where: { id: jobId }, include: { assets: { select: { id: true } } } });
+    if (!job) throw new NotFoundException('Job not found');
+    if (job.clientId !== clientId) throw new ForbiddenException('Only the job owner can attach images');
+    if (job.status !== JobStatus.OPEN && job.status !== JobStatus.QUOTING) {
+      throw new ConflictException('Images can only be added while the job is open for quotes');
+    }
+    if (job.assets.length >= MAX_JOB_IMAGES) {
+      throw new ConflictException(`A job can have at most ${MAX_JOB_IMAGES} images`);
+    }
+    const url = await this.uploads.save(file, jobId);
+    const asset = await this.prisma.jobAsset.create({ data: { jobId, url } });
+    return { ...asset, url: await this.uploads.signedUrl(asset.url) };
   }
 
   async create(userId: string, data: any) {
@@ -199,6 +225,11 @@ export class JobsService {
       throw new BadRequestException('Quote message must be 2000 characters or fewer');
     }
   
+    const estimatedHoursRaw = d.estimatedHours == null ? null : Number(d.estimatedHours);
+    if (estimatedHoursRaw != null && (!Number.isSafeInteger(estimatedHoursRaw) || estimatedHoursRaw < 1 || estimatedHoursRaw > 1000)) {
+      throw new BadRequestException('Time estimate must be a whole number of hours between 1 and 1000');
+    }
+  
     // A submitted quote is a price offer the client may already have seen. Never
     // mutate it in place; a professional must withdraw/replace through an explicit flow.
     const existing = await this.prisma.quote.findUnique({
@@ -206,7 +237,7 @@ export class JobsService {
     });
     if (existing) {
       if (existing.status !== QuoteStatus.SUBMITTED) throw new ConflictException('This quote can no longer be changed');
-      if (existing.amountCents !== amountCents || existing.currency !== currency || (existing.message || '') !== message) {
+      if (existing.amountCents !== amountCents || existing.currency !== currency || (existing.message || '') !== message || (existing.estimatedHours ?? null) !== estimatedHoursRaw) {
         throw new ConflictException('A submitted quote cannot be repriced or edited. Contact the client or withdraw and submit a new quote if the workflow allows it.');
       }
       return existing;
@@ -221,7 +252,7 @@ export class JobsService {
           where: { jobId: d.jobId, status: { in: [QuoteStatus.SUBMITTED, QuoteStatus.ACCEPTED] } },
         });
         if (submittedCount >= 3) throw new ConflictException('This job has reached its quote limit');
-        return tx.quote.create({ data: { jobId: d.jobId, proId, amountCents, currency, message: message || null } });
+        return tx.quote.create({ data: { jobId: d.jobId, proId, amountCents, currency, estimatedHours: estimatedHoursRaw, message: message || null } });
       }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, maxWait: 5000, timeout: 10000 });
     } catch (error: any) {
       if (error?.code === 'P2034' || error?.code === 'P2002') throw new ConflictException('Quote limit or quote state changed concurrently. Refresh and retry.');

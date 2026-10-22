@@ -1,19 +1,23 @@
 import React, { useState, useCallback, useMemo, useRef } from 'react';
 import {
-  View, Text, StyleSheet, Pressable, ScrollView,
+  View, Text, StyleSheet, Pressable, ScrollView, Image, Alert,
   KeyboardAvoidingView, Platform, TextInput,
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
+import * as ImagePicker from 'expo-image-picker';
 
 import AppHeader from '../../src/components/AppHeader';
 import { Field, Button } from '../../src/components/ui';
 import { API } from '../../src/lib/api';
+import { typedApi } from '../../src/core/api/client';
 import { useMutationQueue } from '../../src/hooks/useMutationQueue';
 import { useAuth } from '../../src/providers/AuthProvider';
 import { useAppTheme } from '../../src/theme/ThemeProvider';
 import { withAlpha } from '../../src/lib/color';
+
+const MAX_JOB_IMAGES = 6;
 
 export default function PostJob() {
   const router = useRouter();
@@ -25,6 +29,7 @@ export default function PostJob() {
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [location, setLocation] = useState('');
+  const [images, setImages] = useState([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [focused, setFocused] = useState(null);
@@ -65,6 +70,48 @@ export default function PostJob() {
   // 3-step progress: title, description, location
   const completedSteps = [titleValid, descValid, locationFilled].filter(Boolean).length;
 
+  const pickImages = useCallback(async () => {
+    try {
+      const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!perm.granted) {
+        Alert.alert(
+          'Photo access needed',
+          'Enable photo access in Settings to attach work photos.',
+          [
+            { text: 'Cancel', style: 'cancel' },
+            { text: 'Open Settings', onPress: () => ImagePicker.requestMediaLibraryPermissionsAsync() },
+          ]
+        );
+        return;
+      }
+      const remaining = MAX_JOB_IMAGES - images.length;
+      if (remaining <= 0) {
+        Alert.alert('Image limit', `A job can have at most ${MAX_JOB_IMAGES} photos.`);
+        return;
+      }
+      const res = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ImagePicker.MediaTypeOptions.Images,
+        quality: 0.85,
+        allowsMultipleSelection: true,
+        selectionLimit: remaining,
+      });
+      if (res.canceled) return;
+      setImages((prev) => [
+        ...prev,
+        ...res.assets.slice(0, remaining).map((a) => ({
+          uri: a.uri,
+          mimeType: a.mimeType || 'image/jpeg',
+        })),
+      ]);
+    } catch (e) {
+      setError(e?.message || 'Unable to attach images. Please try again.');
+    }
+  }, [images.length]);
+
+  const removeImage = useCallback((uri) => {
+    setImages((prev) => prev.filter((img) => img.uri !== uri));
+  }, []);
+
   const go = useCallback(async () => {
     if (!canSubmit) return;
     if (!clientId) {
@@ -92,8 +139,31 @@ export default function PostJob() {
       });
 
       if (result?.queued) {
+        if (images.length > 0) {
+          Alert.alert(
+            'Queued offline',
+            'Your job was queued for later sending. Attached photos could not be uploaded — add them from the job once it posts.',
+          );
+        }
         router.back();
       } else {
+        const jobId = result?.data?.id || result?.id;
+        if (jobId && images.length > 0) {
+          const failures = [];
+          for (const img of images) {
+            try {
+              await typedApi.jobs.addImage(jobId, img.uri, img.mimeType);
+            } catch (e) {
+              failures.push(img);
+            }
+          }
+          if (failures.length > 0) {
+            Alert.alert(
+              'Some photos failed to upload',
+              `${failures.length} of ${images.length} photo(s) could not be attached. The job was posted — open it to retry.`,
+            );
+          }
+        }
         router.replace('/(tabs-client)/jobs');
       }
     } catch (e) {
@@ -103,7 +173,7 @@ export default function PostJob() {
     } finally {
       setLoading(false);
     }
-  }, [canSubmit, clientId, title, description, location, mutate, router]);
+  }, [canSubmit, clientId, title, description, location, images, mutate, router]);
 
   return (
     <View style={[styles.root, { backgroundColor: C.bg }]}>
@@ -208,6 +278,50 @@ export default function PostJob() {
               onFocus={() => setFocused('location')}
               onBlur={() => setFocused(null)}
             />
+
+            {/* ── Work photos ── */}
+            <View style={styles.imagesBlock}>
+              <Text style={[styles.imagesLabel, { color: C.muted }]}>
+                PHOTOS OF THE WORK · OPTIONAL · MAX {MAX_JOB_IMAGES}
+              </Text>
+              <View style={styles.thumbsRow}>
+                {images.map((img) => (
+                  <View key={img.uri} style={styles.thumbWrap}>
+                    <Image source={{ uri: img.uri }} style={styles.thumb} />
+                    <Pressable
+                      onPress={() => removeImage(img.uri)}
+                      accessibilityRole="button"
+                      accessibilityLabel="Remove photo"
+                      style={({ pressed }) => [
+                        styles.thumbRemove,
+                        { opacity: pressed ? 0.7 : 1 },
+                      ]}
+                    >
+                      <Ionicons name="close" size={14} color="#fff" />
+                    </Pressable>
+                  </View>
+                ))}
+                {images.length < MAX_JOB_IMAGES && (
+                  <Pressable
+                    onPress={pickImages}
+                    accessibilityRole="button"
+                    accessibilityLabel="Attach photos"
+                    style={({ pressed }) => [
+                      styles.thumbAdd,
+                      {
+                        borderColor: C.border,
+                        backgroundColor: pressed ? withAlpha(C.primary, 0.08) : 'transparent',
+                      },
+                    ]}
+                  >
+                    <Ionicons name="images-outline" size={20} color={C.primary} />
+                    <Text style={[styles.thumbAddText, { color: C.muted }]}>
+                      {images.length === 0 ? 'Add photos' : 'More'}
+                    </Text>
+                  </Pressable>
+                )}
+              </View>
+            </View>
           </View>
 
           {/* ── Single inline status (error OR hint) ── */}

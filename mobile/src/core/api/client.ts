@@ -29,10 +29,13 @@ export const JobSchema = z.object({
   location: z.string().nullable().optional(), amountCents: z.number().nullable().optional(),
   currency: z.string().default('ZAR'), status: z.string(), createdAt: z.string(), updatedAt: z.string(),
   quotes: z.array(z.any()).optional(), escrow: z.any().nullable().optional(), paymentIntent: z.any().nullable().optional(),
+  assets: z.array(z.object({ id: z.string(), kind: z.string(), url: z.string(), createdAt: z.string() })).default([]),
 });
 export type Job = z.infer<typeof JobSchema>;
 
-export type Quote = { id:string; jobId:string; proId:string; amountCents:number; currency:string; message?:string|null; status:string; createdAt:string; updatedAt:string; pro?:User };
+export type Quote = { id:string; jobId:string; proId:string; amountCents:number; currency:string; estimatedHours?:number|null; message?:string|null; status:string; createdAt:string; updatedAt:string; pro?:User };
+export type PortfolioItem = { id:string; proId:string; title:string; description?:string|null; imageUrl:string; createdAt:string };
+export type ProPortfolio = { pro:{ id:string; username?:string|null; fullName?:string|null; avatarUrl?:string|null }; items:PortfolioItem[] };
 export type Verification = { id:string; userId:string; status:string; phoneVerified:boolean; idAssetUrl?:string|null; selfieAssetUrl?:string|null; submittedAt?:string|null; reviewedAt?:string|null; reviewReason?:string|null; assets?:Array<{id:string;kind:string;url:string}> };
 export type Notification = { id:string; jobId?:string|null; chatId?:string|null; type:string; title:string; body:string; data?:unknown; readAt?:string|null; createdAt:string };
 export type Chat = { id:string; jobId?:string|null; updatedAt:string; job?:{id:string;title:string;status:string;disputes?:Array<{id:string}>}|null; counterpart?:{id:string;name:string;role:Role;avatarUrl?:string|null}|null; unreadCount?:number; canSend?:boolean; closedReason?:'DISPUTE'|'JOB_CLOSED'|null; participants:Array<{userId:string;user?:Pick<User,'id'|'username'>}>; messages?:Array<{id:string;body:string;senderId:string;createdAt:string}> };
@@ -75,7 +78,20 @@ export const typedApi = {
     get: async (id:string) => unwrap(await apiFetch<Job>(`/jobs/${id}`)),
     create: async (payload:{title:string;description:string;location?:string;amountCents?:number;clientGeneratedUuid?:string}) => unwrap(await apiFetch<Job>('/jobs',{method:'POST',body:JSON.stringify(payload),headers:{'Idempotency-Key':payload.clientGeneratedUuid ?? requestId()}})),
     quotes: async (jobId:string) => unwrap(await apiFetch<Quote[]>(`/jobs/${jobId}/quotes`)),
-    quote: async (jobId:string,payload:{amountCents:number;currency?:string;message?:string}) => unwrap(await apiFetch<Quote>(`/jobs/${jobId}/quotes`,{method:'POST',body:JSON.stringify(payload)})),
+    quote: async (jobId:string,payload:{amountCents:number;currency?:string;message?:string;estimatedHours?:number}) => unwrap(await apiFetch<Quote>(`/jobs/${jobId}/quotes`,{method:'POST',body:JSON.stringify(payload),headers:{'Idempotency-Key':requestId()}})),
+    addImage: async (jobId:string, uri:string, mimeType: string = 'image/jpeg') => {
+      const form = new FormData();
+      const extension = mimeType === 'image/png' ? 'png' : mimeType === 'image/webp' ? 'webp' : 'jpg';
+      if (Platform.OS === 'web') {
+        const blobRes = await fetch(uri);
+        const blob = await blobRes.blob();
+        const file = new File([blob], `job-${Date.now()}.${extension}`, { type: mimeType });
+        form.append('file', file);
+      } else {
+        form.append('file', { uri, name: `job-${Date.now()}.${extension}`, type: mimeType } as any);
+      }
+      return unwrap(await apiFetch(`/jobs/${jobId}/images`, { method: 'POST', body: form }));
+    },
     acceptQuote: async (jobId:string,quoteId:string,expectedAmountCents:number) => unwrap(await apiFetch(`/jobs/${jobId}/accept-quote`,{method:'POST',body:JSON.stringify({p_quote_id:quoteId,expectedAmountCents}),headers:{'Idempotency-Key':requestId()}})),
     cancel: async (jobId:string,reason?:string) => unwrap(await apiFetch(`/jobs/${jobId}/cancel`,{method:'POST',body:JSON.stringify({reason}),headers:{'Idempotency-Key':requestId()}})),
   },
@@ -136,6 +152,26 @@ export const typedApi = {
     resendPhone: async () => unwrap(await apiFetch<{accepted:boolean}>('/verification/phone-otp/resend',{method:'POST'})),
     submit: async (skills:string[]) => unwrap(await apiFetch('/verification/submit',{method:'POST',body:JSON.stringify({skills})})),
     upload: async (kind:'ID'|'SELFIE',uri:string,side?:'front'|'back') => { const form=new FormData(); form.append('kind',kind); if (side) form.append('side',side); form.append('file',{uri,name:`${kind.toLowerCase()}.jpg`,type:'image/jpeg'} as any); return unwrap(await apiFetch('/verification/photo',{method:'POST',body:form})); },
+  },
+  portfolio: {
+    mine: async () => unwrap(await apiFetch<ProPortfolio>('/portfolio/me')),
+    forPro: async (proId:string) => unwrap(await apiFetch<ProPortfolio>(`/portfolio/pro/${proId}`)),
+    create: async (title:string, description:string, uri:string, mimeType: string = 'image/jpeg') => {
+      const form = new FormData();
+      const extension = mimeType === 'image/png' ? 'png' : mimeType === 'image/webp' ? 'webp' : 'jpg';
+      if (Platform.OS === 'web') {
+        const blobRes = await fetch(uri);
+        const blob = await blobRes.blob();
+        const file = new File([blob], `portfolio-${Date.now()}.${extension}`, { type: mimeType });
+        form.append('file', file);
+      } else {
+        form.append('file', { uri, name: `portfolio-${Date.now()}.${extension}`, type: mimeType } as any);
+      }
+      form.append('title', title);
+      if (description) form.append('description', description);
+      return unwrap(await apiFetch<PortfolioItem>('/portfolio', { method: 'POST', body: form }));
+    },
+    remove: async (id:string) => unwrap(await apiFetch(`/portfolio/${id}`, { method: 'DELETE' })),
   },
   bank: {
     get: async () => unwrap(await apiFetch('/bank-account')),

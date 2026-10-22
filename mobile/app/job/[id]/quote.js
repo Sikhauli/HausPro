@@ -28,6 +28,7 @@ export default function SubmitQuote() {
   const insets = useSafeAreaInsets();
 
   const [amount, setAmount] = useState('');
+  const [estimated, setEstimated] = useState('');
   const [message, setMessage] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
@@ -70,7 +71,12 @@ export default function SubmitQuote() {
 
   const priceValid = amountCents >= 100;
   const messageValid = message.trim().length >= MIN_MESSAGE;
-  const canSubmit = priceValid && messageValid && !submitting;
+  const estimatedHours = useMemo(() => {
+    const n = Number(estimated.replace(/[^\d]/g, ''));
+    return Number.isSafeInteger(n) && n >= 1 && n <= 1000 ? n : null;
+  }, [estimated]);
+  const estimatedValid = !estimated.trim() || estimatedHours != null;
+  const canSubmit = priceValid && messageValid && estimatedValid && !submitting;
 
   // Single status slot — error OR hint
   const status = useMemo(() => {
@@ -79,8 +85,10 @@ export default function SubmitQuote() {
       return { kind: 'hint', text: 'Enter at least R1.00.' };
     if (message.trim().length > 0 && !messageValid)
       return { kind: 'hint', text: `Add at least ${MIN_MESSAGE} characters.` };
+    if (!estimatedValid)
+      return { kind: 'hint', text: 'Time estimate must be whole hours (1–1000).' };
     return null;
-  }, [error, amountCents, message, messageValid]);
+  }, [error, amountCents, message, messageValid, estimatedValid]);
 
   // CTA label reflects what's blocking
   const ctaLabel = useMemo(() => {
@@ -91,6 +99,8 @@ export default function SubmitQuote() {
   }, [submitting, priceValid, messageValid]);
 
   const completedSteps = [priceValid, messageValid].filter(Boolean).length;
+
+  const estimateRef = useRef(null);
 
   const applyQuickAmount = useCallback((n) => {
     setAmount(String(n));
@@ -105,6 +115,7 @@ export default function SubmitQuote() {
       await API.jobs.createQuote({
         jobId: String(id),
         amountCents,
+        estimatedHours: estimatedHours ?? undefined,
         message: message.trim(),
       });
       r.replace({
@@ -121,7 +132,7 @@ export default function SubmitQuote() {
     } finally {
       setSubmitting(false);
     }
-  }, [canSubmit, id, amountCents, message, r]);
+  }, [canSubmit, id, amountCents, estimatedHours, message, r]);
 
   if (!isPro) return null;
 
@@ -186,6 +197,24 @@ export default function SubmitQuote() {
               focused={focused === 'amount'}
               onFocus={() => setFocused('amount')}
               onBlur={() => setFocused(null)}
+            />
+
+            {/* Time estimate field — optional whole hours */}
+            <Field
+              ref={estimateRef}
+              label="TIME ESTIMATE (HOURS) · OPTIONAL"
+              icon="time-outline"
+              value={estimated}
+              onChangeText={(v) => { setEstimated(v); if (error) setError(''); }}
+              placeholder="e.g. 4"
+              keyboardType="number-pad"
+              returnKeyType="next"
+              blurOnSubmit={false}
+              onSubmitEditing={() => messageRef.current?.focus()}
+              focused={focused === 'estimated'}
+              onFocus={() => setFocused('estimated')}
+              onBlur={() => setFocused(null)}
+              maxLength={4}
             />
 
             {/* Live price helper + quick-fill chips */}

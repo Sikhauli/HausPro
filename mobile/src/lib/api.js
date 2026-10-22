@@ -46,8 +46,8 @@ export const API = {
 
     quotes: async (jobId) => ({ data: (await typedApi.jobs.quotes(jobId)).map(q => ({...q, amount_cents:q.amountCents, pro_name:q.pro?.profile?.fullName || q.pro?.username || q.pro?.email || 'Professional', job_id:q.jobId, pro_id:q.proId})) }),
 
-    createQuote: async ({ jobId, amountCents, message, currency = 'ZAR' }) =>
-      ({ data: await typedApi.jobs.quote(jobId, { amountCents, currency, message }) }),
+    createQuote: async ({ jobId, amountCents, message, currency = 'ZAR', estimatedHours }) =>
+      ({ data: await typedApi.jobs.quote(jobId, { amountCents, currency, message, estimatedHours }) }),
     
     acceptQuote: async (payload) => ({ data: await typedApi.jobs.acceptQuote(payload.p_job_id,payload.p_quote_id,payload.expectedAmountCents) }),
     cancel: async ({jobId,reason}) => ({data:await typedApi.jobs.cancel(jobId,reason)}),
