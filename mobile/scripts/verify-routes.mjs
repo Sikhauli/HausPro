@@ -2,6 +2,7 @@ import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+// Keep this audit dependency-free so CI can run it immediately after npm ci.
 const here = path.dirname(fileURLToPath(import.meta.url));
 const appRoot = path.resolve(here, '../app');
 const extensions = new Set(['.js', '.jsx', '.ts', '.tsx']);
