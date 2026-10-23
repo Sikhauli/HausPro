@@ -96,7 +96,7 @@ export class EscrowService {
         data: { status: EscrowStatus.CONFIRMED, confirmedAt: new Date() },
       });
       if (claimed.count !== 1) throw new BadRequestException('Escrow changed state; refresh and try again');
-      await tx.chat.deleteMany({ where: { jobId: escrow.jobId } });
+      // Preserve the conversation for audit/dispute history. ChatService blocks new messages after completion.
       await tx.job.update({ where: { id: escrow.jobId }, data: { status: JobStatus.COMPLETED } });
       await tx.auditEvent.create({ data: { userId: clientId, action: 'ESCROW_COMPLETION_CONFIRMED', resourceType: 'EscrowTransaction', resourceId: escrow.id, metadata: { jobId: escrow.jobId } } });
       await this.delivery.enqueueNotification(tx, escrow.proId, 'WORK_CONFIRMED', 'Client confirmed completion', 'The client confirmed your work. Payout is pending provider settlement and is not yet marked released.', { jobId: escrow.jobId, escrowId: escrow.id });
