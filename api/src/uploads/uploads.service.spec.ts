@@ -76,6 +76,29 @@ describe('UploadsService operational failures', () => {
     }
   });
 
+  it('removes an uploaded local object during database rollback cleanup', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'hauspro-upload-cleanup-'));
+    try {
+      const config = { get: (key: string, fallback?: unknown) =>
+        key === 'UPLOAD_DIR' ? dir : key === 'MALWARE_SCAN_MODE' ? 'disabled' : fallback,
+      } as ConfigService;
+      const service = new UploadsService(config);
+      const path = await service.save(file);
+      const filename = path.slice('/uploads/'.length);
+      await service.deleteManagedUpload(path);
+      await expect(readFile(join(dir, filename))).rejects.toMatchObject({ code: 'ENOENT' });
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('rejects path separators in managed upload cleanup paths', async () => {
+    const config = { get: (_key: string, fallback?: unknown) => fallback } as ConfigService;
+    const service = new UploadsService(config);
+    await expect(service.deleteManagedUpload('/uploads/..\\\\outside.jpg')).rejects.toThrow('Invalid managed upload filename');
+    await expect(service.deleteManagedUpload('/uploads/folder\\\\photo.jpg')).rejects.toThrow('Invalid managed upload filename');
+  });
+
   it('returns a service-unavailable error when malware scanning cannot be reached', async () => {
     const config = { get: (key: string, fallback?: unknown) => key === 'MALWARE_SCAN_MODE' ? 'clamd' : fallback } as ConfigService;
     const service = new UploadsService(config);
