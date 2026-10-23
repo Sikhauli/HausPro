@@ -146,8 +146,8 @@ export class UploadsService {
     const safePrefix = prefix ? `${prefix.replace(/[^a-zA-Z0-9-]/g, '')}-` : '';
     const name = `${safePrefix}${randomUUID()}-${safeOriginalName}`;
     if (this.useS3) {
-      const bucket = this.config.getOrThrow<string>('S3_BUCKET');
       try {
+        const bucket = this.config.getOrThrow<string>('S3_BUCKET');
         await this.s3.send(new PutObjectCommand({
           Bucket: bucket, Key: name, Body: sanitizedBuffer, ContentLength: sanitizedBuffer.length,
           ContentType: file.mimetype, ServerSideEncryption: 'AES256',
