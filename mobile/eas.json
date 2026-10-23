@@ -6,8 +6,7 @@
       "distribution": "internal", 
       "android": { "buildType": "apk" },
       "env": {
-        "EAS_NO_FROZEN_LOCKFILE": "1",
-        "install": "npm install --legacy-peer-deps"
+        "EAS_NO_FROZEN_LOCKFILE": "1"
       }
     },
     "production": { "autoIncrement": true, "android": { "buildType": "app-bundle" } }
