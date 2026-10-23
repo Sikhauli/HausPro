@@ -2,6 +2,8 @@
 
 Date: 2026-10-22 · Branch: `base44/setup-3022c47c` (see §0) · Method: static read of the whole repo — `api/src`, `api/prisma` (schema, 17 migrations, seed), `mobile/app`, `mobile/src`, configs, Docker files, every root `.md`. No product code was modified in Phase 0.
 
+**Historical snapshot notice (2026-10-23):** this Phase 0 report records the repository as read on 2026-10-22. The working branch has since changed, including CI, Docker, upload cleanup, migration, and documentation updates. Treat the historical claims below as evidence of that snapshot, not as a current release gate; verify the current branch and CI before acting on any item.
+
 ## 0. Environment / branch note
 
 This workspace is managed by Base44, which commits work to the app's working branch (`base44/setup-3022c47c`) and pushes it automatically. I cannot cut a local `feature/enterprise-completion` branch from `staging` here; the PR will be opened from the working branch. Nothing in Phase 0 was pushed to `staging` or `main`.
