@@ -8,9 +8,9 @@ import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import AppHeader from '../../src/components/AppHeader';
-import ListSkeleton from '../../src/components/ui/ListSkeleton';
 import { useAppTheme } from '../../src/theme/ThemeProvider';
 import { useAsync } from '../../src/hooks/useAsync';
+import { useRefreshOnFocus } from '../../src/hooks/useRefreshOnFocus';
 import { API } from '../../src/lib/api';
 import { StatusPill } from '../../src/components/ui';
 
@@ -43,6 +43,7 @@ export default function Jobs() {
   );
   const { data, loading, refreshing, error, refresh, reload } =
     useAsync(fetchJobs, []);
+  useRefreshOnFocus(refresh);
 
   const items = useMemo(() => {
     const list = data || [];
@@ -145,7 +146,12 @@ export default function Jobs() {
       </View>
 
       {loading && !refreshing ? (
-        <ListSkeleton rows={4} />
+        <View style={styles.center}>
+          <ActivityIndicator color={C.primary} />
+          <Text style={[styles.centerText, { color: C.muted }]}>
+            Loading jobs…
+          </Text>
+        </View>
       ) : error ? (
         <View style={styles.center}>
           <Ionicons name="cloud-offline-outline" size={28} color={C.muted} />
@@ -169,10 +175,6 @@ export default function Jobs() {
           data={items}
           keyExtractor={(x) => String(x.id)}
           renderItem={renderItem}
-          initialNumToRender={8}
-          maxToRenderPerBatch={8}
-          updateCellsBatchingPeriod={50}
-          windowSize={7}
           contentContainerStyle={[
             styles.listContent,
             { paddingBottom: insets.bottom + 40 },

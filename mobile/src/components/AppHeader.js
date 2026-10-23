@@ -1,6 +1,6 @@
 import React from 'react';
 import { View, Text, Pressable, StyleSheet } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useRouter, useSegments } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAppTheme } from '../theme/ThemeProvider';
@@ -10,7 +10,7 @@ export default function AppHeader({
   subtitle,
   action,              // React node rendered before the overflow button
   right,               // Backwards-compatible alias used by older screens
-  showBack = false,
+  showBack,
   onBackPress,
   showOverflow = true,
   onOverflowPress,
@@ -18,11 +18,14 @@ export default function AppHeader({
   const { colors: C, radius } = useAppTheme();
   const insets = useSafeAreaInsets();
   const router = useRouter();
+  const segments = useSegments();
+  const isTabRootScreen = segments.some((segment) => segment === '(tabs-client)' || segment === '(tabs-pro)') && segments.length <= 2;
+  const shouldShowBack = showBack ?? (router.canGoBack() && !isTabRootScreen);
 
   const goBack = () => {
     if (onBackPress) return onBackPress();
     if (router.canGoBack()) router.back();
-    else router.replace('/');
+    else router.replace(segments.includes('(tabs-pro)') ? '/(tabs-pro)' : '/(tabs-client)');
   };
 
   const openOverflow = () => {
@@ -42,7 +45,7 @@ export default function AppHeader({
       ]}
     >
       <View style={styles.row}>
-        {showBack && (
+        {shouldShowBack && (
           <Pressable
             onPress={goBack}
             hitSlop={10}

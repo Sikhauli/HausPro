@@ -1,38 +1,26 @@
 import type { ReactNode } from 'react';
+import type { User } from '../core/api/client';
 
-export interface AuthProfile {
-  [key: string]: any;
-  id?: string;
-  userId?: string;
-  fullName?: string | null;
+export type AuthRole = 'client' | 'pro' | 'admin' | '';
+export type AuthProfile = NonNullable<User['profile']> & {
   full_name?: string | null;
-  avatarUrl?: string | null;
   avatar_url?: string | null;
-  verificationStatus?: string | null;
   verification_status?: string | null;
-  skills?: string[];
-}
+  user_id?: string | null;
+};
+export type AuthUser = Omit<User, 'role' | 'profile'> & {
+  role: AuthRole;
+  profile: AuthProfile | null;
+};
 
-export interface AuthUser {
-  [key: string]: any;
-  id: string;
-  email?: string;
-  username?: string | null;
-  role: string;
-  roleChosenAt?: string | null;
-  profile?: AuthProfile | null;
-}
-
-export interface AuthContextValue {
+export function AuthProvider(props: { children?: ReactNode }): ReactNode;
+export function useAuth(): {
   user: AuthUser | null;
   profile: AuthProfile | null;
-  session: { user: AuthUser | null } | null;
+  session: { user: AuthUser } | null;
   loading: boolean;
   authenticated: boolean;
   refresh: () => Promise<AuthUser | null>;
   refreshProfile: () => Promise<AuthUser | null>;
   signOut: () => Promise<void>;
-}
-
-export declare function AuthProvider(props: { children?: ReactNode }): ReactNode;
-export declare function useAuth(): AuthContextValue;
+};

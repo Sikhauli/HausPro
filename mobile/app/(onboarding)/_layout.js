@@ -65,7 +65,9 @@ export default function OnboardingLayout() {
     >
       <Stack.Screen name="role" />
       <Stack.Screen name="verification-gate" />
-      <Stack.Screen name="verify/id-upload" />
+      {/* `verify` has its own _layout.js — declaring a nested screen name here
+          produced the "No route named verify/id-upload exists" warning. */}
+      <Stack.Screen name="verify" />
       <Stack.Screen name="welcome" />
     </Stack>
   );

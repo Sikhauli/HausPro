@@ -1,6 +1,8 @@
 import { z } from 'zod';
 import { apiFetch } from '../../lib/httpClient';
+import { ENV } from '../../lib/env';
 import { Platform } from 'react-native';
+import * as ImageManipulator from 'expo-image-manipulator';
 
 const devicePlatform: 'ios' | 'android' | 'web' = Platform.OS === 'ios' || Platform.OS === 'android' ? Platform.OS : 'web';
 
@@ -29,10 +31,13 @@ export const JobSchema = z.object({
   location: z.string().nullable().optional(), amountCents: z.number().nullable().optional(),
   currency: z.string().default('ZAR'), status: z.string(), createdAt: z.string(), updatedAt: z.string(),
   quotes: z.array(z.any()).optional(), escrow: z.any().nullable().optional(), paymentIntent: z.any().nullable().optional(),
+  assets: z.array(z.object({ id: z.string(), kind: z.string(), url: z.string(), createdAt: z.string() })).default([]),
 });
 export type Job = z.infer<typeof JobSchema>;
 
-export type Quote = { id:string; jobId:string; proId:string; amountCents:number; currency:string; message?:string|null; status:string; createdAt:string; updatedAt:string; pro?:User };
+export type Quote = { id:string; jobId:string; proId:string; amountCents:number; currency:string; estimatedHours?:number|null; message?:string|null; status:string; createdAt:string; updatedAt:string; pro?:User };
+export type PortfolioItem = { id:string; proId:string; title:string; description?:string|null; imageUrl:string; createdAt:string };
+export type ProPortfolio = { pro:{ id:string; username?:string|null; fullName?:string|null; avatarUrl?:string|null }; items:PortfolioItem[] };
 export type Verification = { id:string; userId:string; status:string; phoneVerified:boolean; idAssetUrl?:string|null; selfieAssetUrl?:string|null; submittedAt?:string|null; reviewedAt?:string|null; reviewReason?:string|null; assets?:Array<{id:string;kind:string;url:string}> };
 export type Notification = { id:string; jobId?:string|null; chatId?:string|null; type:string; title:string; body:string; data?:unknown; readAt?:string|null; createdAt:string };
 export type Chat = { id:string; jobId?:string|null; updatedAt:string; job?:{id:string;title:string;status:string;disputes?:Array<{id:string}>}|null; counterpart?:{id:string;name:string;role:Role;avatarUrl?:string|null}|null; unreadCount?:number; canSend?:boolean; closedReason?:'DISPUTE'|'JOB_CLOSED'|null; participants:Array<{userId:string;user?:Pick<User,'id'|'username'>}>; messages?:Array<{id:string;body:string;senderId:string;createdAt:string}> };
@@ -50,7 +55,46 @@ export type LedgerEntry = { id:string; idempotencyKey:string; type:string; accou
 export type LedgerResponse = { items:LedgerEntry[]; page:number; pageSize:number; total:number; hasNextPage:boolean; reconciliation:Record<string,{debits:number;credits:number;balanced:boolean}> };
 
 const unwrap = <T>(result: { data: T }) => result.data;
+
+/**
+ * API responses intentionally store private upload paths, not public URLs.
+ * Resolve local signed paths against the API origin (not the web app or
+ * device's current origin). S3 presigned URLs and blob/data URLs stay intact.
+ */
+const API_ORIGIN = ENV.apiUrl.replace(/\/api\/?$/, '').replace(/\/$/, '');
+
+export function resolveMediaUrl(url?: string | null): string {
+  if (!url) return '';
+  if (/^(https?:|blob:|data:)/i.test(url)) return url;
+  if (url.startsWith('/uploads/')) return `${API_ORIGIN}${url}`;
+  return url;
+}
+
+function withResolvedJobMedia<T extends Job>(job: T): T {
+  return {
+    ...job,
+    assets: (job.assets || []).map((asset) => ({
+      ...asset,
+      url: resolveMediaUrl(asset.url),
+    })),
+  };
+}
+
 const requestId = () => `mobile-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+
+/** Convert native gallery images to a known JPEG payload before multipart upload.
+ * iOS libraries can return HEIC bytes even when callers fall back to an image/jpeg
+ * MIME type; the API intentionally accepts JPEG/PNG/WebP only.
+ */
+async function prepareUploadImage(uri: string, mimeType: string) {
+  if (Platform.OS === 'web') return { uri, mimeType, extension: mimeType === 'image/png' ? 'png' : mimeType === 'image/webp' ? 'webp' : 'jpg' };
+  const normalized = await ImageManipulator.manipulateAsync(uri, [], {
+    compress: 0.85,
+    format: ImageManipulator.SaveFormat.JPEG,
+  });
+  return { uri: normalized.uri, mimeType: 'image/jpeg', extension: 'jpg' };
+}
+
 
 export const typedApi = {
   auth: {
@@ -71,11 +115,29 @@ export const typedApi = {
     setRole: async (role:Exclude<Role,'ADMIN'>) => unwrap(await apiFetch<{id:string;role:Role;profile:User['profile']}>('/profiles/role',{method:'POST',body:JSON.stringify({role})})),
   },
   jobs: {
-    list: async (params: {page?:number;pageSize?:number;search?:string;status?:string}={}) => unwrap(await apiFetch<{items:Job[];page:number;pageSize:number;total:number;hasNextPage:boolean}>('/jobs?'+Object.keys(params).filter(k=>params[k as keyof typeof params]!==undefined).map(k=>`${encodeURIComponent(k)}=${encodeURIComponent(String(params[k as keyof typeof params]))}`).join('&'))),
-    get: async (id:string) => unwrap(await apiFetch<Job>(`/jobs/${id}`)),
+    list: async (params: {page?:number;pageSize?:number;search?:string;status?:string}={}) => {
+      const result = unwrap(await apiFetch<{items:Job[];page:number;pageSize:number;total:number;hasNextPage:boolean}>('/jobs?'+Object.keys(params).filter(k=>params[k as keyof typeof params]!==undefined).map(k=>`${encodeURIComponent(k)}=${encodeURIComponent(String(params[k as keyof typeof params]))}`).join('&')));
+      return { ...result, items: result.items.map(withResolvedJobMedia) };
+    },
+    get: async (id:string) => withResolvedJobMedia(unwrap(await apiFetch<Job>(`/jobs/${id}`))),
     create: async (payload:{title:string;description:string;location?:string;amountCents?:number;clientGeneratedUuid?:string}) => unwrap(await apiFetch<Job>('/jobs',{method:'POST',body:JSON.stringify(payload),headers:{'Idempotency-Key':payload.clientGeneratedUuid ?? requestId()}})),
     quotes: async (jobId:string) => unwrap(await apiFetch<Quote[]>(`/jobs/${jobId}/quotes`)),
-    quote: async (jobId:string,payload:{amountCents:number;currency?:string;message?:string}) => unwrap(await apiFetch<Quote>(`/jobs/${jobId}/quotes`,{method:'POST',body:JSON.stringify(payload)})),
+    quote: async (jobId:string,payload:{amountCents:number;currency?:string;message?:string;estimatedHours?:number}) => unwrap(await apiFetch<Quote>(`/jobs/${jobId}/quotes`,{method:'POST',body:JSON.stringify(payload),headers:{'Idempotency-Key':requestId()}})),
+    addImage: async (jobId:string, uri:string, mimeType: string = 'image/jpeg') => {
+      const prepared = await prepareUploadImage(uri, mimeType);
+      const form = new FormData();
+      if (Platform.OS === 'web') {
+        const blobRes = await fetch(prepared.uri);
+        if (!blobRes.ok) throw new Error('Could not read the selected photo. Please choose it again.');
+        const blob = await blobRes.blob();
+        const file = new File([blob], `job-${Date.now()}.${prepared.extension}`, { type: prepared.mimeType });
+        form.append('file', file);
+      } else {
+        form.append('file', { uri: prepared.uri, name: `job-${Date.now()}.${prepared.extension}`, type: prepared.mimeType } as any);
+      }
+      const result = unwrap(await apiFetch<{ id: string; kind: string; url: string; createdAt: string }>(`/jobs/${jobId}/images`, { method: 'POST', body: form }));
+      return { ...result, url: resolveMediaUrl(result.url) };
+    },
     acceptQuote: async (jobId:string,quoteId:string,expectedAmountCents:number) => unwrap(await apiFetch(`/jobs/${jobId}/accept-quote`,{method:'POST',body:JSON.stringify({p_quote_id:quoteId,expectedAmountCents}),headers:{'Idempotency-Key':requestId()}})),
     cancel: async (jobId:string,reason?:string) => unwrap(await apiFetch(`/jobs/${jobId}/cancel`,{method:'POST',body:JSON.stringify({reason}),headers:{'Idempotency-Key':requestId()}})),
   },
@@ -136,6 +198,27 @@ export const typedApi = {
     resendPhone: async () => unwrap(await apiFetch<{accepted:boolean}>('/verification/phone-otp/resend',{method:'POST'})),
     submit: async (skills:string[]) => unwrap(await apiFetch('/verification/submit',{method:'POST',body:JSON.stringify({skills})})),
     upload: async (kind:'ID'|'SELFIE',uri:string,side?:'front'|'back') => { const form=new FormData(); form.append('kind',kind); if (side) form.append('side',side); form.append('file',{uri,name:`${kind.toLowerCase()}.jpg`,type:'image/jpeg'} as any); return unwrap(await apiFetch('/verification/photo',{method:'POST',body:form})); },
+  },
+  portfolio: {
+    mine: async () => unwrap(await apiFetch<ProPortfolio>('/portfolio/me')),
+    forPro: async (proId:string) => unwrap(await apiFetch<ProPortfolio>(`/portfolio/pro/${proId}`)),
+    create: async (title:string, description:string, uri:string, mimeType: string = 'image/jpeg') => {
+      const prepared = await prepareUploadImage(uri, mimeType);
+      const form = new FormData();
+      if (Platform.OS === 'web') {
+        const blobRes = await fetch(prepared.uri);
+        if (!blobRes.ok) throw new Error('Could not read the selected portfolio photo. Please choose it again.');
+        const blob = await blobRes.blob();
+        const file = new File([blob], `portfolio-${Date.now()}.${prepared.extension}`, { type: prepared.mimeType });
+        form.append('file', file);
+      } else {
+        form.append('file', { uri: prepared.uri, name: `portfolio-${Date.now()}.${prepared.extension}`, type: prepared.mimeType } as any);
+      }
+      form.append('title', title);
+      if (description) form.append('description', description);
+      return unwrap(await apiFetch<PortfolioItem>('/portfolio', { method: 'POST', body: form }));
+    },
+    remove: async (id:string) => unwrap(await apiFetch(`/portfolio/${id}`, { method: 'DELETE' })),
   },
   bank: {
     get: async () => unwrap(await apiFetch('/bank-account')),

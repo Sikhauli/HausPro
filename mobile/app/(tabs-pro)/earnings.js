@@ -18,6 +18,7 @@ import { Screen, Card, TextLabel } from '../../src/components/ui';
 import AppHeader from '../../src/components/AppHeader';
 import { useAppTheme } from '../../src/theme/ThemeProvider';
 import { useAsync } from '../../src/hooks/useAsync';
+import { useRefreshOnFocus } from '../../src/hooks/useRefreshOnFocus';
 import { API } from '../../src/lib/api';
 import { formatMoney } from '../../src/lib/format';
 
@@ -40,6 +41,7 @@ export default function Earnings() {
     []
   );
   const { data, loading, refreshing, error, refresh, reload } = useAsync(fetchEarnings, []);
+  useRefreshOnFocus(refresh);
 
   const available = data?.available ?? 0;
   const pending = data?.pending ?? 0;
