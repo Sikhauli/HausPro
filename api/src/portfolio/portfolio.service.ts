@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { Role } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { UploadsService } from '../uploads/uploads.service';
@@ -8,6 +8,8 @@ const ALLOWED_IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 
 @Injectable()
 export class PortfolioService {
+  private readonly logger = new Logger(PortfolioService.name);
+
   constructor(private readonly prisma: PrismaService, private readonly uploads: UploadsService) {}
 
   /** A pro's own portfolio, with fresh signed URLs. */
@@ -38,9 +40,20 @@ export class PortfolioService {
     if (count >= MAX_PORTFOLIO_ITEMS) throw new BadRequestException(`Portfolio is limited to ${MAX_PORTFOLIO_ITEMS} items`);
 
     const url = await this.uploads.save(file, proId);
-    const item = await this.prisma.portfolioItem.create({
-      data: { proId, title: titleTrimmed, description: descriptionTrimmed || null, imageUrl: url },
-    });
+    let item;
+    try {
+      item = await this.prisma.portfolioItem.create({
+        data: { proId, title: titleTrimmed, description: descriptionTrimmed || null, imageUrl: url },
+      });
+    } catch (error) {
+      try {
+        await this.uploads.deleteManagedUpload(url);
+      } catch (cleanupError) {
+        const errorType = cleanupError instanceof Error ? cleanupError.name : 'UnknownCleanupError';
+        this.logger.error('portfolio.image_cleanup_failed errorType=' + errorType);
+      }
+      throw error;
+    }
     return { ...item, imageUrl: await this.uploads.signedUrl(item.imageUrl) };
   }
 
