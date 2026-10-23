@@ -42,7 +42,6 @@ export default function JobDetail() {
 
   const [job, setJob] = useState(null);
   const [quotes, setQuotes] = useState([]);
-  const [escrow, setEscrow] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [chatLoading, setChatLoading] = useState(false);
@@ -52,14 +51,14 @@ export default function JobDetail() {
     setLoading(true);
     setError(null);
     try {
-      const [j, q, e] = await Promise.all([
+      const [j, q] = await Promise.all([
         API.jobs.get(id),
         API.jobs.quotes(id).catch(() => ({ data: [] })),
-        API.escrow.get(id).catch(() => ({ data: [] })),
       ]);
+      // GET /jobs/:id already includes the caller-authorized escrow. The escrow
+      // endpoint is keyed by escrow ID, not job ID, so do not call it with this route param.
       setJob(j.data);
       setQuotes(q.data || []);
-      setEscrow(e.data || []);
     } catch (e) {
       setError(e?.userMessage || e?.message || 'Could not load this job.');
     } finally {
