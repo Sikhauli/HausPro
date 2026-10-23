@@ -45,13 +45,16 @@ export function useAsync(fn, deps = []) {
     run('load');
   }, [run]);
 
+  const refresh = useCallback(() => run('refresh'), [run]);
+  const reload = useCallback(() => run('load'), [run]);
+
   return {
     data,
     loading,
     refreshing,
     error,
-    refresh: () => run('refresh'),
-    reload: () => run('load'),
+    refresh,
+    reload,
     setData,
   };
 }
