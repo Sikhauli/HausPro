@@ -16,6 +16,7 @@
 // import { useAsync } from '../../src/hooks/useAsync';
 // import { API } from '../../src/lib/api';
 // import { formatMoney } from '../../src/lib/format';
+import { useRefreshOnFocus } from '../../src/hooks/useRefreshOnFocus';
 
 // export default function ProHome() {
 //   const r = useRouter();
@@ -37,6 +38,10 @@
 //   }, []);
 
 //   const { data, refreshing, refresh } = useAsync(fetchSummary, []);
+  const refreshHome = useCallback(async () => {
+    await Promise.all([refresh(), refreshProfile?.()]);
+  }, [refresh, refreshProfile]);
+  useRefreshOnFocus(refreshHome);
 
 //   // Pull-to-refresh pulls BOTH the summary and the user profile
 //   const onRefresh = useCallback(async () => {
