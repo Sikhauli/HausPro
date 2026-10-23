@@ -4,7 +4,6 @@ import { useRouter, useSegments } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAppTheme } from '../theme/ThemeProvider';
-import { useAuth } from '../providers/AuthProvider';
 
 export default function AppHeader({
   title,
@@ -19,7 +18,6 @@ export default function AppHeader({
   const { colors: C, radius } = useAppTheme();
   const insets = useSafeAreaInsets();
   const router = useRouter();
-  const { user } = useAuth();
   const segments = useSegments();
   const isTabRootScreen = segments.some((segment) => segment === '(tabs-client)' || segment === '(tabs-pro)') && segments.length <= 2;
   const shouldShowBack = showBack ?? (router.canGoBack() && !isTabRootScreen);
@@ -27,7 +25,7 @@ export default function AppHeader({
   const goBack = () => {
     if (onBackPress) return onBackPress();
     if (router.canGoBack()) router.back();
-    else router.replace(String(user?.role || '').toLowerCase() === 'pro' ? '/(tabs-pro)' : '/(tabs-client)');
+    else router.replace(segments.includes('(tabs-pro)') ? '/(tabs-pro)' : '/(tabs-client)');
   };
 
   const openOverflow = () => {
