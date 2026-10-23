@@ -40,9 +40,8 @@ jobs:
           cache-dependency-path: api/package-lock.json
       - run: npm ci
       - run: npx prisma validate
-      - run: npx prisma generate
-      - run: npx prisma migrate deploy
       - run: npm run build
+      - run: npx prisma migrate deploy
       - run: npm test
 
   mobile:
