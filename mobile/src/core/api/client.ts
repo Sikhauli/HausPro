@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { apiFetch } from '../../lib/httpClient';
+import { ENV } from '../../lib/env';
 import { Platform } from 'react-native';
 import * as ImageManipulator from 'expo-image-manipulator';
 
@@ -54,6 +55,31 @@ export type LedgerEntry = { id:string; idempotencyKey:string; type:string; accou
 export type LedgerResponse = { items:LedgerEntry[]; page:number; pageSize:number; total:number; hasNextPage:boolean; reconciliation:Record<string,{debits:number;credits:number;balanced:boolean}> };
 
 const unwrap = <T>(result: { data: T }) => result.data;
+
+/**
+ * API responses intentionally store private upload paths, not public URLs.
+ * Resolve local signed paths against the API origin (not the web app or
+ * device's current origin). S3 presigned URLs and blob/data URLs stay intact.
+ */
+const API_ORIGIN = ENV.apiUrl.replace(/\/api\/?$/, '').replace(/\/$/, '');
+
+export function resolveMediaUrl(url?: string | null): string {
+  if (!url) return '';
+  if (/^(https?:|blob:|data:)/i.test(url)) return url;
+  if (url.startsWith('/uploads/')) return `${API_ORIGIN}${url}`;
+  return url;
+}
+
+function withResolvedJobMedia<T extends Job>(job: T): T {
+  return {
+    ...job,
+    assets: (job.assets || []).map((asset) => ({
+      ...asset,
+      url: resolveMediaUrl(asset.url),
+    })),
+  };
+}
+
 const requestId = () => `mobile-${Date.now()}-${Math.random().toString(16).slice(2)}`;
 
 /** Convert native gallery images to a known JPEG payload before multipart upload.
@@ -89,8 +115,11 @@ export const typedApi = {
     setRole: async (role:Exclude<Role,'ADMIN'>) => unwrap(await apiFetch<{id:string;role:Role;profile:User['profile']}>('/profiles/role',{method:'POST',body:JSON.stringify({role})})),
   },
   jobs: {
-    list: async (params: {page?:number;pageSize?:number;search?:string;status?:string}={}) => unwrap(await apiFetch<{items:Job[];page:number;pageSize:number;total:number;hasNextPage:boolean}>('/jobs?'+Object.keys(params).filter(k=>params[k as keyof typeof params]!==undefined).map(k=>`${encodeURIComponent(k)}=${encodeURIComponent(String(params[k as keyof typeof params]))}`).join('&'))),
-    get: async (id:string) => unwrap(await apiFetch<Job>(`/jobs/${id}`)),
+    list: async (params: {page?:number;pageSize?:number;search?:string;status?:string}={}) => {
+      const result = unwrap(await apiFetch<{items:Job[];page:number;pageSize:number;total:number;hasNextPage:boolean}>('/jobs?'+Object.keys(params).filter(k=>params[k as keyof typeof params]!==undefined).map(k=>`${encodeURIComponent(k)}=${encodeURIComponent(String(params[k as keyof typeof params]))}`).join('&')));
+      return { ...result, items: result.items.map(withResolvedJobMedia) };
+    },
+    get: async (id:string) => withResolvedJobMedia(unwrap(await apiFetch<Job>(`/jobs/${id}`))),
     create: async (payload:{title:string;description:string;location?:string;amountCents?:number;clientGeneratedUuid?:string}) => unwrap(await apiFetch<Job>('/jobs',{method:'POST',body:JSON.stringify(payload),headers:{'Idempotency-Key':payload.clientGeneratedUuid ?? requestId()}})),
     quotes: async (jobId:string) => unwrap(await apiFetch<Quote[]>(`/jobs/${jobId}/quotes`)),
     quote: async (jobId:string,payload:{amountCents:number;currency?:string;message?:string;estimatedHours?:number}) => unwrap(await apiFetch<Quote>(`/jobs/${jobId}/quotes`,{method:'POST',body:JSON.stringify(payload),headers:{'Idempotency-Key':requestId()}})),
@@ -106,7 +135,8 @@ export const typedApi = {
       } else {
         form.append('file', { uri: prepared.uri, name: `job-${Date.now()}.${prepared.extension}`, type: prepared.mimeType } as any);
       }
-      return unwrap(await apiFetch(`/jobs/${jobId}/images`, { method: 'POST', body: form }));
+      const result = unwrap(await apiFetch<{ id: string; kind: string; url: string; createdAt: string }>(`/jobs/${jobId}/images`, { method: 'POST', body: form }));
+      return { ...result, url: resolveMediaUrl(result.url) };
     },
     acceptQuote: async (jobId:string,quoteId:string,expectedAmountCents:number) => unwrap(await apiFetch(`/jobs/${jobId}/accept-quote`,{method:'POST',body:JSON.stringify({p_quote_id:quoteId,expectedAmountCents}),headers:{'Idempotency-Key':requestId()}})),
     cancel: async (jobId:string,reason?:string) => unwrap(await apiFetch(`/jobs/${jobId}/cancel`,{method:'POST',body:JSON.stringify({reason}),headers:{'Idempotency-Key':requestId()}})),
