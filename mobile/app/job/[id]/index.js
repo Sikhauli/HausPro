@@ -5,10 +5,12 @@ import {
 import { useLocalSearchParams, useRouter, useFocusEffect } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
+import * as ImagePicker from 'expo-image-picker';
 
 import AppHeader from '../../../src/components/AppHeader';
 import { Button, StatusPill } from '../../../src/components/ui';
 import { API } from '../../../src/lib/api';
+import { typedApi } from '../../../src/core/api/client';
 import { useAuth } from '../../../src/providers/AuthProvider';
 import { useAppTheme } from '../../../src/theme/ThemeProvider';
 import { withAlpha } from '../../../src/lib/color';
@@ -46,6 +48,7 @@ export default function JobDetail() {
   const [error, setError] = useState(null);
   const [chatLoading, setChatLoading] = useState(false);
   const [previewAsset, setPreviewAsset] = useState(null);
+  const [uploadingJobPhotos, setUploadingJobPhotos] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -104,6 +107,50 @@ export default function JobDetail() {
   /* ── ownership ── */
   const clientId = job?.client_id ?? job?.clientId ?? job?.client?.id;
   const isOwner  = isClient && !!clientId && !!myId && clientId === myId;
+
+  const addJobPhotos = useCallback(async () => {
+    if (!isOwner || !['open', 'quoting'].includes(jobStatus.key) || uploadingJobPhotos) return;
+    const remaining = Math.max(0, 6 - (job?.assets?.length || 0));
+    if (remaining <= 0) {
+      Alert.alert('Photo limit reached', 'A job can have at most 6 photos.');
+      return;
+    }
+    try {
+      const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!permission.granted) {
+        Alert.alert('Photo access needed', 'Allow photo-library access in your device settings to attach job photos.');
+        return;
+      }
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ImagePicker.MediaTypeOptions.Images,
+        quality: 0.85,
+        allowsMultipleSelection: true,
+        selectionLimit: remaining,
+      });
+      if (result.canceled || !result.assets?.length) return;
+      setUploadingJobPhotos(true);
+      const failures = [];
+      for (const asset of result.assets.slice(0, remaining)) {
+        try {
+          await typedApi.jobs.addImage(String(id), asset.uri, asset.mimeType || 'image/jpeg');
+        } catch (uploadError) {
+          failures.push(uploadError);
+        }
+      }
+      await load();
+      if (failures.length) {
+        const first = failures[0];
+        const reference = first?.correlationId ? ` Reference: ${first.correlationId}` : '';
+        Alert.alert('Some photos could not be attached', `${failures.length} of ${result.assets.length} photo(s) failed. ${first?.userMessage || first?.message || 'Please try again.'}${reference}`);
+      } else {
+        Alert.alert('Photos attached', 'Your job photos were uploaded successfully.');
+      }
+    } catch (uploadError) {
+      Alert.alert('Photo upload failed', uploadError?.userMessage || uploadError?.message || 'Please try again.');
+    } finally {
+      setUploadingJobPhotos(false);
+    }
+  }, [isOwner, jobStatus.key, uploadingJobPhotos, job?.assets?.length, id, load]);
 
   /* ── my quote (pro) ── */
   const myQuote = useMemo(() => {
@@ -259,6 +306,17 @@ export default function JobDetail() {
         {job.assets?.length > 0 && (
           <>
             <SectionHead title="Work photos" count={job.assets.length} C={C} />
+            {isOwner && ['open', 'quoting'].includes(jobStatus.key) && (
+              <Button
+                icon="images-outline"
+                loading={uploadingJobPhotos}
+                onPress={addJobPhotos}
+                variant="outline"
+                style={{ marginTop: SP[3] }}
+              >
+                Add or retry photos
+              </Button>
+            )}
             {previewAsset && (
               <Image
                 source={{ uri: previewAsset.url }}
@@ -292,6 +350,23 @@ export default function JobDetail() {
               })}
             </ScrollView>
           </>
+        )}
+
+        {(!job.assets || job.assets.length === 0) && isOwner && ['open', 'quoting'].includes(jobStatus.key) && (
+          <View style={[styles.card, { backgroundColor: C.surface, borderColor: C.border, borderRadius: R.xl }]}>
+            <SectionHead title="Work photos" C={C} />
+            <Text style={[styles.centerText, { color: C.muted, marginTop: SP[2] }]}>
+              Photos help professionals understand the work. You can attach them now or retry a failed upload here.
+            </Text>
+            <Button
+              icon="images-outline"
+              loading={uploadingJobPhotos}
+              onPress={addJobPhotos}
+              style={{ marginTop: SP[4] }}
+            >
+              Attach photos
+            </Button>
+          </View>
         )}
 
         {/* ── CLIENT owner: open job ── */}
