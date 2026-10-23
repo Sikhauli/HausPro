@@ -91,6 +91,14 @@ export default function Layout() {
           ),
         }}
       />
+      {/* Bank details are a secondary payout setting, not a primary destination tab.
+          Keep the route available from Earnings and Settings > Payments. */}
+      <Tabs.Screen
+        name="bank-account"
+        options={{
+          href: null,
+        }}
+      />
     </Tabs>
   );
 }
