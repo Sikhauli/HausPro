@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, ServiceUnavailableException } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { S3Client, PutObjectCommand, GetObjectCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
@@ -9,7 +9,7 @@ import { Socket } from 'net';
 
 @Injectable()
 export class UploadsService {
-
+  private readonly logger = new Logger(UploadsService.name);
   private readonly s3: S3Client;
   
   constructor(private readonly config: ConfigService) {
@@ -134,22 +134,40 @@ export class UploadsService {
 
   async save(file: Express.Multer.File, prefix?: string): Promise<string> {
     if (!file?.buffer?.length) throw new BadRequestException('Empty upload is not allowed');
-    await this.scan(file.buffer);
+    try {
+      await this.scan(file.buffer);
+    } catch (error) {
+      if (error instanceof BadRequestException || error instanceof ServiceUnavailableException) throw error;
+      this.logger.error('upload.scan_failed mode=' + this.config.get<string>('MALWARE_SCAN_MODE', 'disabled'));
+      throw new ServiceUnavailableException('Image scanning is unavailable. Check the malware scanner configuration and retry.');
+    }
     const sanitizedBuffer = this.stripImageMetadata(file.buffer, file.mimetype);
     const safeOriginalName = basename(file.originalname).replace(/[^a-zA-Z0-9._-]/g, '_').slice(-100) || 'upload.bin';
     const safePrefix = prefix ? `${prefix.replace(/[^a-zA-Z0-9-]/g, '')}-` : '';
     const name = `${safePrefix}${randomUUID()}-${safeOriginalName}`;
     if (this.useS3) {
       const bucket = this.config.getOrThrow<string>('S3_BUCKET');
-      await this.s3.send(new PutObjectCommand({
-        Bucket: bucket, Key: name, Body: sanitizedBuffer, ContentLength: sanitizedBuffer.length,
-        ContentType: file.mimetype, ServerSideEncryption: 'AES256',
-        Metadata: { 'original-name': safeOriginalName, 'malware-scan': this.config.get<string>('MALWARE_SCAN_MODE', 'disabled') },
-      }));
+      try {
+        await this.s3.send(new PutObjectCommand({
+          Bucket: bucket, Key: name, Body: sanitizedBuffer, ContentLength: sanitizedBuffer.length,
+          ContentType: file.mimetype, ServerSideEncryption: 'AES256',
+          Metadata: { 'original-name': safeOriginalName, 'malware-scan': this.config.get<string>('MALWARE_SCAN_MODE', 'disabled') },
+        }));
+      } catch (error) {
+        const detail = error instanceof Error ? error.name : 'UnknownStorageError';
+        this.logger.error('upload.object_storage_failed errorType=' + detail);
+        throw new ServiceUnavailableException('Image storage is unavailable. Check the staging object-storage configuration and retry.');
+      }
     } else {
       const dir = this.config.get<string>('UPLOAD_DIR', './storage');
-      await mkdir(dir, { recursive: true });
-      await writeFile(join(dir, name), sanitizedBuffer, { flag: 'wx', mode: 0o640 });
+      try {
+        await mkdir(dir, { recursive: true });
+        await writeFile(join(dir, name), sanitizedBuffer, { flag: 'wx', mode: 0o640 });
+      } catch (error) {
+        const detail = error instanceof Error ? error.name : 'UnknownStorageError';
+        this.logger.error('upload.local_storage_failed errorType=' + detail);
+        throw new ServiceUnavailableException('Local image storage is unavailable. Check UPLOAD_DIR permissions and retry.');
+      }
     }
     return `/uploads/${name}`;
   }
