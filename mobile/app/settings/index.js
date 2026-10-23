@@ -128,8 +128,22 @@ export default function Settings() {
             title="Profile"
             value="Name, contact, avatar"
             accessibilityHint="Opens your profile settings"
-            onPress={() => r.push('/(tabs-client)/profile')}
+            onPress={() => r.push('/settings/profile')}
           />
+
+          {isPro && (
+            <>
+              <RowDivider C={C} />
+              <SettingRow
+                icon="wallet-outline"
+                iconColor={C.primary}
+                title="Payments & payouts"
+                value="Bank details and transaction history"
+                accessibilityHint="Opens payment and payout settings"
+                onPress={() => r.push('/settings/payments')}
+              />
+            </>
+          )}
 
           <RowDivider C={C} />
 
