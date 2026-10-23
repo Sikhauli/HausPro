@@ -1,8 +1,8 @@
 import { BadRequestException, Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { S3Client, PutObjectCommand, GetObjectCommand } from '@aws-sdk/client-s3';
+import { S3Client, PutObjectCommand, GetObjectCommand, DeleteObjectCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
-import { mkdir, writeFile } from 'fs/promises';
+import { mkdir, unlink, writeFile } from 'fs/promises';
 import { basename, join } from 'path';
 import { createHmac, randomUUID, timingSafeEqual } from 'crypto';
 import { Socket } from 'net';
@@ -170,6 +170,30 @@ export class UploadsService {
       }
     }
     return `/uploads/${name}`;
+  }
+
+  /** Remove an uploaded object when its database record could not be committed. */
+  async deleteManagedUpload(path: string): Promise<void> {
+    if (!path.startsWith('/uploads/')) throw new BadRequestException('Invalid managed upload path');
+    const filename = path.slice('/uploads/'.length);
+    if (!filename || filename.includes('/') || filename.includes('\\\\') || filename.includes('..')) {
+      throw new BadRequestException('Invalid managed upload filename');
+    }
+
+    if (this.useS3) {
+      await this.s3.send(new DeleteObjectCommand({
+        Bucket: this.config.getOrThrow<string>('S3_BUCKET'),
+        Key: filename,
+      }));
+      return;
+    }
+
+    const dir = this.config.get<string>('UPLOAD_DIR', './storage');
+    try {
+      await unlink(join(dir, filename));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException)?.code !== 'ENOENT') throw error;
+    }
   }
 
   hasValidImageSignature(buffer: Buffer, mimeType: string): boolean {
