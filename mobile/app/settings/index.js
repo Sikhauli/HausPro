@@ -15,6 +15,7 @@ import AppHeader from '../../src/components/AppHeader';
 import { StatusPill } from '../../src/components/ui';
 import { useAppTheme } from '../../src/theme/ThemeProvider';
 import { useNetwork } from '../../src/providers/NetworkProvider';
+import { useAuth } from '../../src/providers/AuthProvider';
 import { withAlpha } from '../../src/lib/color';
 
 const APP_VERSION = 'v1.0.0';
@@ -24,6 +25,8 @@ export default function Settings() {
   const r = useRouter();
   const { colors: C, radius, isDark, mode, toggle } = useAppTheme();
   const { online } = useNetwork();
+  const { user } = useAuth();
+  const isPro = user?.role === 'pro';
   const insets = useSafeAreaInsets();
 
   // Placeholder: wire this to your queue count when available
@@ -125,8 +128,22 @@ export default function Settings() {
             title="Profile"
             value="Name, contact, avatar"
             accessibilityHint="Opens your profile settings"
-            onPress={() => r.push('/(tabs-client)/profile')}
+            onPress={() => r.push('/settings/profile')}
           />
+
+          {isPro && (
+            <>
+              <RowDivider C={C} />
+              <SettingRow
+                icon="wallet-outline"
+                iconColor={C.primary}
+                title="Payments & payouts"
+                value="Bank details and transaction history"
+                accessibilityHint="Opens payment and payout settings"
+                onPress={() => r.push('/settings/payments')}
+              />
+            </>
+          )}
 
           <RowDivider C={C} />
 
@@ -149,6 +166,21 @@ export default function Settings() {
             accessibilityHint="Opens notification preferences"
             onPress={() => r.push('/settings/notifications')}
           />
+
+          {isPro && (
+            <>
+              <RowDivider C={C} />
+
+              <SettingRow
+                icon="images-outline"
+                iconColor={C.primary}
+                title="My portfolio"
+                value="Photos of your best work"
+                accessibilityHint="Opens your work portfolio"
+                onPress={() => r.push(`/portfolio/${user.id}`)}
+              />
+            </>
+          )}
         </SettingGroup>
 
         {/* ──────────────── DANGER ZONE ──────────────── */}

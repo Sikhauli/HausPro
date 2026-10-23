@@ -1,20 +1,17 @@
-import type { ReactNode } from 'react';
+import type { ReactElement, ReactNode } from 'react';
+import { palette, type as typeScale, space, radius } from './tokens';
 
-export type ThemeMode = 'light' | 'dark';
-export type ThemeColors = Record<string, string>;
-export type ThemeScale = Record<string, number>;
-export type ThemeTypography = Record<string, Record<string, string | number>>;
-
-export interface AppTheme {
-  mode: ThemeMode;
+export type AppThemeMode = 'light' | 'dark';
+export type AppTheme = {
+  mode: AppThemeMode;
   isDark: boolean;
-  colors: ThemeColors;
-  type: ThemeTypography;
-  space: ThemeScale;
-  radius: ThemeScale;
-  setMode: (mode: ThemeMode | null) => void;
+  colors: typeof palette.light;
+  type: typeof typeScale;
+  space: typeof space;
+  radius: typeof radius;
+  setMode: (mode: AppThemeMode | null) => void;
   toggle: () => void;
-}
+};
 
-export declare function ThemeProvider(props: { children?: ReactNode }): ReactNode;
-export declare function useAppTheme(): AppTheme;
+export function ThemeProvider(props: { children?: ReactNode }): ReactElement;
+export function useAppTheme(): AppTheme;

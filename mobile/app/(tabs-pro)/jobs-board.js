@@ -13,9 +13,9 @@ import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import AppHeader from '../../src/components/AppHeader';
-import ListSkeleton from '../../src/components/ui/ListSkeleton';
 import { useAppTheme } from '../../src/theme/ThemeProvider';
 import { useAsync } from '../../src/hooks/useAsync';
+import { useRefreshOnFocus } from '../../src/hooks/useRefreshOnFocus';
 import { API } from '../../src/lib/api';
 import { formatMoney } from '../../src/lib/format';
 
@@ -36,6 +36,7 @@ export default function Board() {
     []
   );
   const { data, loading, refreshing, error, refresh, reload } = useAsync(fetchJobs, []);
+  useRefreshOnFocus(refresh);
 
   const items = useMemo(() => {
     const list = [...(data || [])];
@@ -115,7 +116,12 @@ export default function Board() {
       </View>
 
       {loading && !refreshing ? (
-        <ListSkeleton rows={4} />
+        <View style={styles.center}>
+          <ActivityIndicator color={C.primary} />
+          <Text style={[styles.centerText, { color: C.muted }]}>
+            Loading open jobs…
+          </Text>
+        </View>
       ) : error ? (
         <View style={styles.center}>
           <View style={[styles.centerIcon, { backgroundColor: C.surfaceAlt }]}>
@@ -141,10 +147,6 @@ export default function Board() {
           data={items}
           keyExtractor={(x) => String(x.id)}
           renderItem={renderItem}
-          initialNumToRender={8}
-          maxToRenderPerBatch={8}
-          updateCellsBatchingPeriod={50}
-          windowSize={7}
           contentContainerStyle={[
             styles.listContent,
             { paddingBottom: insets.bottom + 100 },

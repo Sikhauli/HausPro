@@ -46,8 +46,8 @@ export const API = {
 
     quotes: async (jobId) => ({ data: (await typedApi.jobs.quotes(jobId)).map(q => ({...q, amount_cents:q.amountCents, pro_name:q.pro?.profile?.fullName || q.pro?.username || q.pro?.email || 'Professional', job_id:q.jobId, pro_id:q.proId})) }),
 
-    createQuote: async ({ jobId, amountCents, message, currency = 'ZAR' }) =>
-      ({ data: await typedApi.jobs.quote(jobId, { amountCents, currency, message }) }),
+    createQuote: async ({ jobId, amountCents, message, currency = 'ZAR', estimatedHours }) =>
+      ({ data: await typedApi.jobs.quote(jobId, { amountCents, currency, message, estimatedHours }) }),
     
     acceptQuote: async (payload) => ({ data: await typedApi.jobs.acceptQuote(payload.p_job_id,payload.p_quote_id,payload.expectedAmountCents) }),
     cancel: async ({jobId,reason}) => ({data:await typedApi.jobs.cancel(jobId,reason)}),
@@ -74,6 +74,12 @@ export const API = {
   },
   bids: { list: async()=>({data:(await typedApi.activity.bids()).map(q=>({...q,job_id:q.jobId,job_title:q.job?.title,amount:q.amountCents/100,quote_amount:q.amountCents/100,created_at:q.createdAt,note:q.message}))}) },
   activity: { list: async()=>({data:await typedApi.activity.feed()}) },
+  portfolio: {
+    mine: async () => ({ data: await typedApi.portfolio.mine() }),
+    forPro: async (proId) => ({ data: await typedApi.portfolio.forPro(proId) }),
+    add: async ({ title, description, uri, mimeType }) => ({ data: await typedApi.portfolio.create(title, description, uri, mimeType) }),
+    remove: async (id) => ({ data: await typedApi.portfolio.remove(id) }),
+  },
   chats: { list: async()=>({data:await typedApi.chats.list()}), create: async(participantId,jobId)=>({data:await typedApi.chats.create(participantId,jobId)}) },
   disputes: { open: async(p)=>({data:await typedApi.disputes.open(p.job_id,p.reason)}), get: async(id)=>({data:await typedApi.disputes.get(id)}) },
   bank: { get: async()=>{const a=await typedApi.bank.get();return {data:a?{...a,account_holder:a.accountHolder,bank_name:a.bankName,account_number:'',account_number_last4:a.accountNumberLast4,branch_code:a.branchCode,account_type:a.accountType,account_type_confirmed:!!a.accountTypeConfirmedAt,payout_hold_until:a.payoutHoldUntil,updated_at:a.updatedAt}:null}}, save: async(p)=>({data:await typedApi.bank.save({accountHolder:p.account_holder,bankName:p.bank_name,accountNumber:/^\d{6,20}$/.test(String(p.account_number||''))?p.account_number:undefined,branchCode:p.branch_code,accountType:p.account_type,currentPassword:p.currentPassword})}) },

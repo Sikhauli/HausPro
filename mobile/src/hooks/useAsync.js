@@ -1,9 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 /**
- * Runs an async function on mount and exposes stable refresh/reload actions.
- * Only the newest request may update state, preventing stale responses from
- * overwriting fresher data when a screen is refreshed repeatedly.
+ * Runs an async fn on mount + exposes refresh.
+ * Ignores stale responses if the caller unmounts.
  */
 export function useAsync(fn, deps = []) {
   const [data, setData] = useState(null);
@@ -17,33 +16,22 @@ export function useAsync(fn, deps = []) {
     alive.current = true;
     return () => {
       alive.current = false;
-      requestSequence.current += 1;
     };
   }, []);
 
   const run = useCallback(
-    async (mode = 'load') => {
+    async (mode) => {
       const requestId = ++requestSequence.current;
-
-      if (mode === 'refresh') {
-        setRefreshing(true);
-      } else {
-        setLoading(true);
-        setRefreshing(false);
-      }
+      if (mode === 'refresh') setRefreshing(true);
+      else setLoading(true);
       setError('');
-
       try {
         const result = await fn();
-        if (alive.current && requestId === requestSequence.current) {
-          setData(result);
-        }
-        return result;
+        if (alive.current && requestId === requestSequence.current) setData(result);
       } catch (e) {
         if (alive.current && requestId === requestSequence.current) {
           setError(e?.userMessage || e?.message || 'Something went wrong.');
         }
-        return null;
       } finally {
         if (alive.current && requestId === requestSequence.current) {
           setLoading(false);
@@ -51,17 +39,24 @@ export function useAsync(fn, deps = []) {
         }
       }
     },
-    // Callers intentionally provide dependencies for the async function.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     deps
   );
 
   useEffect(() => {
-    void run('load');
+    run('load');
   }, [run]);
 
   const refresh = useCallback(() => run('refresh'), [run]);
   const reload = useCallback(() => run('load'), [run]);
 
-  return { data, loading, refreshing, error, refresh, reload, setData };
+  return {
+    data,
+    loading,
+    refreshing,
+    error,
+    refresh,
+    reload,
+    setData,
+  };
 }

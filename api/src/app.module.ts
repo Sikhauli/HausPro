@@ -28,6 +28,7 @@ import { SupportModule } from './support/support.module';
 import { PreferencesModule } from './preferences/preferences.module';
 import { DeliveryModule } from './delivery/delivery.module';
 import { UploadsModule } from './uploads/uploads.module';
+import { PortfolioModule } from './portfolio/portfolio.module';
 
 @Module({
   imports: [
@@ -37,6 +38,12 @@ import { UploadsModule } from './uploads/uploads.module';
         NODE_ENV: Joi.string()
           .valid('development', 'test', 'production')
           .default('development'),
+
+        // Dev convenience only: returns OTPs in API responses when delivery is
+        // suppressed. Never set in production; ignored there regardless.
+        DEV_EXPOSE_OTP: Joi.string()
+          .valid('true', 'false')
+          .when('NODE_ENV', { is: 'production', then: Joi.valid('false').default('false'), otherwise: Joi.valid('true', 'false').default('false') }),
 
         PORT: Joi.number().default(3000),
         // Set this to the exact trusted proxy hop count for the deployment.
@@ -57,18 +64,13 @@ import { UploadsModule } from './uploads/uploads.module';
           otherwise: Joi.string().default('http://localhost:8081,http://localhost:19006'),
         }),
 
-        PAYMENT_PROVIDER: Joi.string().valid('stitch', 'paystack').default('stitch'),
-        PAYSTACK_SECRET_KEY: Joi.string().empty('').pattern(/^sk_test_/).when('PAYMENT_PROVIDER', { is: 'paystack', then: Joi.required(), otherwise: Joi.optional() }),
-        PAYSTACK_CALLBACK_URL: Joi.string().empty('').uri().optional(),
-        PROVIDER_PAYOUTS_MODE: Joi.string().valid('manual', 'automatic').default('manual'),
-
-        STITCH_MODE: Joi.string().valid('mock', 'real').when('PAYMENT_PROVIDER', { is: 'stitch', then: Joi.string().valid('mock', 'real').when('NODE_ENV', { is: 'production', then: Joi.valid('real').required(), otherwise: Joi.string().valid('mock', 'real').default('mock') }), otherwise: Joi.string().valid('mock', 'real').default('mock') }),
-        STITCH_CLIENT_ID: Joi.string().empty('').when('PAYMENT_PROVIDER', { is: 'stitch', then: Joi.string().empty('').when('STITCH_MODE', { is: 'real', then: Joi.required(), otherwise: Joi.optional() }), otherwise: Joi.optional() }),
-        STITCH_CLIENT_SECRET: Joi.string().empty('').when('PAYMENT_PROVIDER', { is: 'stitch', then: Joi.string().empty('').when('STITCH_MODE', { is: 'real', then: Joi.required(), otherwise: Joi.optional() }), otherwise: Joi.optional() }),
+        STITCH_MODE: Joi.string().valid('mock', 'real').when('NODE_ENV', { is: 'production', then: Joi.valid('real').required(), otherwise: Joi.string().valid('mock', 'real').default('mock')}),
+        STITCH_CLIENT_ID: Joi.string().empty('').when('STITCH_MODE', { is: 'real', then: Joi.required(), otherwise: Joi.optional() }),
+        STITCH_CLIENT_SECRET: Joi.string().empty('').when('STITCH_MODE', { is: 'real', then: Joi.required(), otherwise: Joi.optional() }),
         STITCH_MERCHANT_ID: Joi.string().empty('').optional(),
-        STITCH_REDIRECT_URI: Joi.string().empty('').uri().when('PAYMENT_PROVIDER', { is: 'stitch', then: Joi.string().empty('').uri().when('STITCH_MODE', { is: 'real', then: Joi.required(), otherwise: Joi.optional() }), otherwise: Joi.optional() }),
+        STITCH_REDIRECT_URI: Joi.string().empty('').uri().when('STITCH_MODE', { is: 'real', then: Joi.required(), otherwise: Joi.optional() }),
         STITCH_PAYOUTS_ENABLED: Joi.string().valid('true', 'false').default('false'),
-        STITCH_WEBHOOK_SECRET: Joi.string().empty('').when('PAYMENT_PROVIDER', { is: 'stitch', then: Joi.string().empty('').when('STITCH_MODE', { is: 'real', then: Joi.required(), otherwise: Joi.optional() }), otherwise: Joi.optional() }),
+        STITCH_WEBHOOK_SECRET: Joi.string().empty('').when('STITCH_MODE', { is: 'real', then: Joi.required(), otherwise: Joi.optional() }),
         STITCH_BANK_ID_MAP_JSON: Joi.string().empty('').when('STITCH_PAYOUTS_ENABLED', { is: 'true', then: Joi.required(), otherwise: Joi.optional() }),
         // Product owner must choose the fee rate explicitly before real payouts are enabled.
         PLATFORM_FEE_BPS: Joi.number().integer().min(0).max(3000).when('STITCH_PAYOUTS_ENABLED', { is: 'true', then: Joi.required(), otherwise: Joi.optional() }),
@@ -89,9 +91,8 @@ import { UploadsModule } from './uploads/uploads.module';
         TWILIO_AUTH_TOKEN: Joi.string().empty('').when('NODE_ENV', { is: 'production', then: Joi.required(), otherwise: Joi.optional() }),
         TWILIO_FROM: Joi.string().empty('').when('NODE_ENV', { is: 'production', then: Joi.required(), otherwise: Joi.optional() }),
 
-        // Paystack uses PAYSTACK_SECRET_KEY for HMAC-SHA512 webhook verification.
         // Canonical internal event signature; external Stitch events are verified with Svix first.
-        PAYMENT_WEBHOOK_SECRET: Joi.string().min(32).when('PAYMENT_PROVIDER', { is: 'paystack', then: Joi.required(), otherwise: Joi.string().min(32).when('STITCH_MODE', { is: 'real', then: Joi.required(), otherwise: Joi.optional() }) }),
+        PAYMENT_WEBHOOK_SECRET: Joi.string().min(32).when('STITCH_MODE', { is: 'real', then: Joi.required(), otherwise: Joi.optional() }),
 
         UPLOAD_DIR: Joi.string().default('./storage'),
         UPLOAD_SIGNING_SECRET: Joi.string().min(32).when('NODE_ENV', { is: 'production', then: Joi.required(), otherwise: Joi.optional() }),
@@ -115,7 +116,6 @@ import { UploadsModule } from './uploads/uploads.module';
     UsersModule,
     VerificationModule,
     JobsModule,
-    UploadsModule,
     PaymentsModule,
     EscrowModule,
     DisputesModule,
@@ -129,6 +129,8 @@ import { UploadsModule } from './uploads/uploads.module';
     SupportModule,
     PreferencesModule,
     DeliveryModule,
+    UploadsModule,
+    PortfolioModule,
   ],
   controllers: [HealthController, EnterpriseHealthController],
   providers: [IdempotencyService, { provide: APP_GUARD, useClass: ThrottlerGuard }],

@@ -7,9 +7,9 @@ import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import AppHeader from '../../src/components/AppHeader';
-import ListSkeleton from '../../src/components/ui/ListSkeleton';
 import { useAppTheme } from '../../src/theme/ThemeProvider';
 import { useAsync } from '../../src/hooks/useAsync';
+import { useRefreshOnFocus } from '../../src/hooks/useRefreshOnFocus';
 import { API } from '../../src/lib/api';
 import { withAlpha } from '../../src/lib/color';
 
@@ -34,6 +34,7 @@ export default function Activity() {
   );
   const { data, loading, refreshing, error, refresh, reload } =
     useAsync(fetchActivity, []);
+  useRefreshOnFocus(refresh);
 
   const grouped = useMemo(() => groupByDay(data || []), [data]);
 
@@ -42,7 +43,12 @@ export default function Activity() {
       <AppHeader title="Activity" subtitle="Auditable timeline" />
 
       {loading && !refreshing ? (
-        <ListSkeleton rows={3} variant="timeline" />
+        <Center C={C}>
+          <ActivityIndicator color={C.primary} />
+          <Text style={[styles.centerText, { color: C.muted }]}>
+            Loading activity…
+          </Text>
+        </Center>
       ) : error ? (
         <Center C={C}>
           <Ionicons name="cloud-offline-outline" size={28} color={C.muted} />
@@ -70,10 +76,6 @@ export default function Activity() {
             { paddingBottom: insets.bottom + 40 },
           ]}
           showsVerticalScrollIndicator={false}
-          initialNumToRender={6}
-          maxToRenderPerBatch={6}
-          updateCellsBatchingPeriod={50}
-          windowSize={7}
           renderItem={({ item: group }) => (
             <View style={styles.group}>
               <Text style={[styles.groupLabel, { color: C.muted }]}>
