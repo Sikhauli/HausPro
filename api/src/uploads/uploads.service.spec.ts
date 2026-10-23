@@ -1,4 +1,7 @@
 import { ServiceUnavailableException } from '@nestjs/common';
+import { mkdtemp, readFile, rm } from 'fs/promises';
+import { tmpdir } from 'os';
+import { join } from 'path';
 import { ConfigService } from '@nestjs/config';
 import { UploadsService } from './uploads.service';
 
@@ -52,6 +55,26 @@ describe('UploadsService operational failures', () => {
     0xff, 0xda, 0x00, 0x02, 0x01, 0x02, 0xff, 0xd9,
   ]);
   const file = { buffer: jpeg, mimetype: 'image/jpeg', originalname: 'photo.jpg' } as Express.Multer.File;
+
+
+  it('stores a valid image in local development storage', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'hauspro-upload-'));
+    try {
+      const config = { get: (key: string, fallback?: unknown) =>
+        key === 'UPLOAD_DIR' ? dir :
+        key === 'MALWARE_SCAN_MODE' ? 'disabled' : fallback,
+      } as ConfigService;
+      const service = new UploadsService(config);
+      const result = await service.save(file);
+
+      expect(result).toMatch(/^\/uploads\//);
+      const filename = result.slice('/uploads/'.length);
+      const saved = await readFile(join(dir, filename));
+      expect(saved.subarray(0, 2)).toEqual(Buffer.from([0xff, 0xd8]));
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
 
   it('returns a service-unavailable error when malware scanning cannot be reached', async () => {
     const config = { get: (key: string, fallback?: unknown) => key === 'MALWARE_SCAN_MODE' ? 'clamd' : fallback } as ConfigService;
