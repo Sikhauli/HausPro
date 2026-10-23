@@ -176,7 +176,7 @@ export class UploadsService {
   async deleteManagedUpload(path: string): Promise<void> {
     if (!path.startsWith('/uploads/')) throw new BadRequestException('Invalid managed upload path');
     const filename = path.slice('/uploads/'.length);
-    if (!filename || filename.includes('/') || filename.includes('\\\\') || filename.includes('..')) {
+    if (!filename || filename.includes('/') || filename.includes('\\') || filename.includes('..')) {
       throw new BadRequestException('Invalid managed upload filename');
     }
 
