@@ -10,6 +10,7 @@ export function useAsync(fn, deps = []) {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
   const alive = useRef(true);
+  const requestSequence = useRef(0);
 
   useEffect(() => {
     alive.current = true;
@@ -20,18 +21,19 @@ export function useAsync(fn, deps = []) {
 
   const run = useCallback(
     async (mode) => {
+      const requestId = ++requestSequence.current;
       if (mode === 'refresh') setRefreshing(true);
       else setLoading(true);
       setError('');
       try {
         const result = await fn();
-        if (alive.current) setData(result);
+        if (alive.current && requestId === requestSequence.current) setData(result);
       } catch (e) {
-        if (alive.current) {
+        if (alive.current && requestId === requestSequence.current) {
           setError(e?.userMessage || e?.message || 'Something went wrong.');
         }
       } finally {
-        if (alive.current) {
+        if (alive.current && requestId === requestSequence.current) {
           setLoading(false);
           setRefreshing(false);
         }
