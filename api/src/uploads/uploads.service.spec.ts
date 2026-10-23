@@ -85,7 +85,10 @@ describe('UploadsService operational failures', () => {
   });
 
   it('returns a service-unavailable error when object storage rejects an upload', async () => {
-    const config = { get: (key: string, fallback?: unknown) => key === 'S3_BUCKET' ? 'hauspro-test' : key === 'MALWARE_SCAN_MODE' ? 'disabled' : fallback } as ConfigService;
+    const config = {
+      get: (key: string, fallback?: unknown) => key === 'S3_BUCKET' ? 'hauspro-test' : key === 'MALWARE_SCAN_MODE' ? 'disabled' : fallback,
+      getOrThrow: (key: string) => key === 'S3_BUCKET' ? 'hauspro-test' : (() => { throw new Error('Missing config'); })(),
+    } as ConfigService;
     const service = new UploadsService(config);
     jest.spyOn(service as any, 'scan').mockResolvedValue(undefined);
     jest.spyOn(service as any, 'stripImageMetadata').mockReturnValue(jpeg);
