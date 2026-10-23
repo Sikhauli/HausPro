@@ -9,6 +9,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import AppHeader from '../../src/components/AppHeader';
 import { useAppTheme } from '../../src/theme/ThemeProvider';
 import { useAsync } from '../../src/hooks/useAsync';
+import { useRefreshOnFocus } from '../../src/hooks/useRefreshOnFocus';
 import { API } from '../../src/lib/api';
 import { withAlpha } from '../../src/lib/color';
 
@@ -33,6 +34,7 @@ export default function Activity() {
   );
   const { data, loading, refreshing, error, refresh, reload } =
     useAsync(fetchActivity, []);
+  useRefreshOnFocus(refresh);
 
   const grouped = useMemo(() => groupByDay(data || []), [data]);
 
