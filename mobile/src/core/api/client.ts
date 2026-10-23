@@ -61,7 +61,7 @@ const unwrap = <T>(result: { data: T }) => result.data;
  * Resolve local signed paths against the API origin (not the web app or
  * device's current origin). S3 presigned URLs and blob/data URLs stay intact.
  */
-const API_ORIGIN = ENV.apiUrl.replace(/\\/api\\/?$/, '').replace(/\\/$/, '');
+const API_ORIGIN = ENV.apiUrl.replace(/\/api\/?$/, '').replace(/\/$/, '');
 
 export function resolveMediaUrl(url?: string | null): string {
   if (!url) return '';
