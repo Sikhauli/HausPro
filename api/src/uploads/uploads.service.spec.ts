@@ -1,3 +1,4 @@
+import { ServiceUnavailableException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { UploadsService } from './uploads.service';
 
@@ -41,5 +42,32 @@ describe('UploadsService image metadata stripping', () => {
     expect(result.includes(Buffer.from('GPS!'))).toBe(false);
     expect(result.readUInt32LE(4)).toBe(result.length - 8);
     expect(result.includes(Buffer.from('VP8 '))).toBe(true);
+  });
+});
+
+
+describe('UploadsService operational failures', () => {
+  const jpeg = Buffer.from([
+    0xff, 0xd8,
+    0xff, 0xda, 0x00, 0x02, 0x01, 0x02, 0xff, 0xd9,
+  ]);
+  const file = { buffer: jpeg, mimetype: 'image/jpeg', originalname: 'photo.jpg' } as Express.Multer.File;
+
+  it('returns a service-unavailable error when malware scanning cannot be reached', async () => {
+    const config = { get: (key: string, fallback?: unknown) => key === 'MALWARE_SCAN_MODE' ? 'clamd' : fallback } as ConfigService;
+    const service = new UploadsService(config);
+    jest.spyOn(service as any, 'scan').mockRejectedValue(new Error('connection refused'));
+
+    await expect(service.save(file)).rejects.toBeInstanceOf(ServiceUnavailableException);
+  });
+
+  it('returns a service-unavailable error when object storage rejects an upload', async () => {
+    const config = { get: (key: string, fallback?: unknown) => key === 'S3_BUCKET' ? 'hauspro-test' : key === 'MALWARE_SCAN_MODE' ? 'disabled' : fallback } as ConfigService;
+    const service = new UploadsService(config);
+    jest.spyOn(service as any, 'scan').mockResolvedValue(undefined);
+    jest.spyOn(service as any, 'stripImageMetadata').mockReturnValue(jpeg);
+    jest.spyOn((service as any).s3, 'send').mockRejectedValue(new Error('credentials unavailable'));
+
+    await expect(service.save(file)).rejects.toBeInstanceOf(ServiceUnavailableException);
   });
 });
