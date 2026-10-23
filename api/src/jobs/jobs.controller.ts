@@ -1,8 +1,8 @@
 import { BadRequestException, Body, Controller, Get, Headers, Param, Post, Query, UploadedFile, UseGuards, UseInterceptors } from '@nestjs/common';
 import { Role } from '@prisma/client';
-import { IsInt, IsOptional, IsString, Min, MinLength, MaxLength } from 'class-validator';
+import { IsInt, IsOptional, IsString, IsUUID, Min, MinLength, MaxLength } from 'class-validator';
 import { FileInterceptor } from '@nestjs/platform-express';
-import { CurrentUser, JwtGuard, Roles, RolesGuard } from '../common/auth';
+import { AuthUser, CurrentUser, JwtGuard, Roles, RolesGuard } from '../common/auth';
 import { IdempotencyService } from '../common/idempotency.service';
 import { JobsService } from './jobs.service';
 import { UploadsService } from '../uploads/uploads.service';
@@ -18,7 +18,7 @@ class JobDto {
 }
 class CancelJobDto { @IsOptional() @IsString() @MaxLength(500) reason?: string; }
 class AcceptQuoteDto {
-  @IsString() p_quote_id!: string;
+  @IsUUID() p_quote_id!: string;
   @IsInt() @Min(1) expectedAmountCents!: number;
 }
 class QuoteDto {
@@ -112,5 +112,21 @@ export class JobsController {
   
   @Post(':id/accept-quote')
   @Roles(Role.CLIENT) @UseGuards(RolesGuard)
-  accept(@CurrentUser()u:any,@Param('id')id:string,@Body()d:{p_quote_id:string},@Headers('idempotency-key')key?:string){return this.service.accept(u.sub,{...d,p_job_id:id})}
+  async accept(@CurrentUser() u: AuthUser, @Param('id') id: string, @Body() data: AcceptQuoteDto, @Headers('idempotency-key') key?: string) {
+    const route = `POST /jobs/${id}/accept-quote`;
+    const idemKey = key?.trim();
+    const payload = { ...data, p_job_id: id };
+    const cached = await this.idem.begin(idemKey, u.sub, route, payload);
+    if (cached) return cached.responseJson;
+
+    let out;
+    try {
+      out = await this.service.accept(u.sub, payload);
+    } catch (error) {
+      try { await this.idem.abort(idemKey, u.sub, route); } catch { /* stale-key expiry is the recovery path */ }
+      throw error;
+    }
+    await this.idem.finish(idemKey, u.sub, route, 201, out);
+    return out;
+  }
 }
