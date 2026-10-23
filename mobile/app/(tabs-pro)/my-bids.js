@@ -16,6 +16,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import AppHeader from '../../src/components/AppHeader';
 import { useAppTheme } from '../../src/theme/ThemeProvider';
 import { useAsync } from '../../src/hooks/useAsync';
+import { useRefreshOnFocus } from '../../src/hooks/useRefreshOnFocus';
 import { API } from '../../src/lib/api';
 import { formatMoney } from '../../src/lib/format';
 import { withAlpha } from '../../src/lib/color';
@@ -103,6 +104,7 @@ export default function MyBids() {
     []
   );
   const { data, loading, refreshing, error, refresh, reload } = useAsync(fetchBids, []);
+  useRefreshOnFocus(refresh);
 
 
   const sorted = useMemo(() => {
