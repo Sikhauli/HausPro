@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import {Prisma, JobStatus, PaymentStatus, QuoteStatus, Role } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { UploadsService } from '../uploads/uploads.service';
@@ -7,6 +7,8 @@ const MAX_JOB_IMAGES = 6;
 
 @Injectable()
 export class JobsService {
+  private readonly logger = new Logger(JobsService.name);
+
   constructor(private readonly prisma: PrismaService, private readonly uploads: UploadsService) {}
 
   async list(
@@ -127,7 +129,18 @@ export class JobsService {
       throw new ConflictException(`A job can have at most ${MAX_JOB_IMAGES} images`);
     }
     const url = await this.uploads.save(file, jobId);
-    const asset = await this.prisma.jobAsset.create({ data: { jobId, url } });
+    let asset;
+    try {
+      asset = await this.prisma.jobAsset.create({ data: { jobId, url } });
+    } catch (error) {
+      try {
+        await this.uploads.deleteManagedUpload(url);
+      } catch (cleanupError) {
+        const errorType = cleanupError instanceof Error ? cleanupError.name : 'UnknownCleanupError';
+        this.logger.error('job.image_cleanup_failed errorType=' + errorType);
+      }
+      throw error;
+    }
     return { ...asset, url: await this.uploads.signedUrl(asset.url) };
   }
 
