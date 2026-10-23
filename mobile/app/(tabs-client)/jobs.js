@@ -10,6 +10,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import AppHeader from '../../src/components/AppHeader';
 import { useAppTheme } from '../../src/theme/ThemeProvider';
 import { useAsync } from '../../src/hooks/useAsync';
+import { useRefreshOnFocus } from '../../src/hooks/useRefreshOnFocus';
 import { API } from '../../src/lib/api';
 import { StatusPill } from '../../src/components/ui';
 
@@ -42,6 +43,7 @@ export default function Jobs() {
   );
   const { data, loading, refreshing, error, refresh, reload } =
     useAsync(fetchJobs, []);
+  useRefreshOnFocus(refresh);
 
   const items = useMemo(() => {
     const list = data || [];
