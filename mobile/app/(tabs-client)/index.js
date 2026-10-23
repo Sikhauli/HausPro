@@ -11,6 +11,7 @@ import { useAuth } from '../../src/providers/AuthProvider';
 import { useAppTheme } from '../../src/theme/ThemeProvider';
 import { StatusPill } from '../../src/components/ui';
 import { withAlpha } from '../../src/lib/color';
+import { useRefreshOnFocus } from '../../src/hooks/useRefreshOnFocus';
 
 export default function Home() {
   const r = useRouter();

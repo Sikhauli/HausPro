@@ -24,6 +24,12 @@
     },
     "ios": {
       "bundleIdentifier": "co.za.hauspro.mobile"
+    },
+    "extra": {
+      "router": {},
+      "eas": {
+        "projectId": "cf5aeb89-fe9f-4053-815e-f631cd676cc3"
+      }
     }
   }
 }
