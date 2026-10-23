@@ -62,6 +62,12 @@ export class PortfolioService {
     if (!item) throw new NotFoundException('Portfolio item not found');
     if (item.proId !== proId) throw new ForbiddenException('Only the owner can remove portfolio items');
     await this.prisma.portfolioItem.delete({ where: { id } });
+    try {
+      await this.uploads.deleteManagedUpload(item.imageUrl);
+    } catch (error) {
+      const errorType = error instanceof Error ? error.name : 'UnknownCleanupError';
+      this.logger.error('portfolio.deleted_image_cleanup_failed errorType=' + errorType);
+    }
     return { removed: true };
   }
 }
