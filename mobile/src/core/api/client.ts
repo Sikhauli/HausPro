@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { apiFetch } from '../../lib/httpClient';
 import { Platform } from 'react-native';
+import * as ImageManipulator from 'expo-image-manipulator';
 
 const devicePlatform: 'ios' | 'android' | 'web' = Platform.OS === 'ios' || Platform.OS === 'android' ? Platform.OS : 'web';
 
@@ -55,6 +56,20 @@ export type LedgerResponse = { items:LedgerEntry[]; page:number; pageSize:number
 const unwrap = <T>(result: { data: T }) => result.data;
 const requestId = () => `mobile-${Date.now()}-${Math.random().toString(16).slice(2)}`;
 
+/** Convert native gallery images to a known JPEG payload before multipart upload.
+ * iOS libraries can return HEIC bytes even when callers fall back to an image/jpeg
+ * MIME type; the API intentionally accepts JPEG/PNG/WebP only.
+ */
+async function prepareUploadImage(uri: string, mimeType: string) {
+  if (Platform.OS === 'web') return { uri, mimeType, extension: mimeType === 'image/png' ? 'png' : mimeType === 'image/webp' ? 'webp' : 'jpg' };
+  const normalized = await ImageManipulator.manipulateAsync(uri, [], {
+    compress: 0.85,
+    format: ImageManipulator.SaveFormat.JPEG,
+  });
+  return { uri: normalized.uri, mimeType: 'image/jpeg', extension: 'jpg' };
+}
+
+
 export const typedApi = {
   auth: {
     login: async (identifier:string, password:string) => unwrap(await apiFetch<{accessToken:string;refreshToken:string;user:User}>('/auth/login',{method:'POST',body:JSON.stringify({identifier,password,devicePlatform})})),
@@ -80,15 +95,16 @@ export const typedApi = {
     quotes: async (jobId:string) => unwrap(await apiFetch<Quote[]>(`/jobs/${jobId}/quotes`)),
     quote: async (jobId:string,payload:{amountCents:number;currency?:string;message?:string;estimatedHours?:number}) => unwrap(await apiFetch<Quote>(`/jobs/${jobId}/quotes`,{method:'POST',body:JSON.stringify(payload),headers:{'Idempotency-Key':requestId()}})),
     addImage: async (jobId:string, uri:string, mimeType: string = 'image/jpeg') => {
+      const prepared = await prepareUploadImage(uri, mimeType);
       const form = new FormData();
-      const extension = mimeType === 'image/png' ? 'png' : mimeType === 'image/webp' ? 'webp' : 'jpg';
       if (Platform.OS === 'web') {
-        const blobRes = await fetch(uri);
+        const blobRes = await fetch(prepared.uri);
+        if (!blobRes.ok) throw new Error('Could not read the selected photo. Please choose it again.');
         const blob = await blobRes.blob();
-        const file = new File([blob], `job-${Date.now()}.${extension}`, { type: mimeType });
+        const file = new File([blob], `job-${Date.now()}.${prepared.extension}`, { type: prepared.mimeType });
         form.append('file', file);
       } else {
-        form.append('file', { uri, name: `job-${Date.now()}.${extension}`, type: mimeType } as any);
+        form.append('file', { uri: prepared.uri, name: `job-${Date.now()}.${prepared.extension}`, type: prepared.mimeType } as any);
       }
       return unwrap(await apiFetch(`/jobs/${jobId}/images`, { method: 'POST', body: form }));
     },
@@ -157,15 +173,16 @@ export const typedApi = {
     mine: async () => unwrap(await apiFetch<ProPortfolio>('/portfolio/me')),
     forPro: async (proId:string) => unwrap(await apiFetch<ProPortfolio>(`/portfolio/pro/${proId}`)),
     create: async (title:string, description:string, uri:string, mimeType: string = 'image/jpeg') => {
+      const prepared = await prepareUploadImage(uri, mimeType);
       const form = new FormData();
-      const extension = mimeType === 'image/png' ? 'png' : mimeType === 'image/webp' ? 'webp' : 'jpg';
       if (Platform.OS === 'web') {
-        const blobRes = await fetch(uri);
+        const blobRes = await fetch(prepared.uri);
+        if (!blobRes.ok) throw new Error('Could not read the selected portfolio photo. Please choose it again.');
         const blob = await blobRes.blob();
-        const file = new File([blob], `portfolio-${Date.now()}.${extension}`, { type: mimeType });
+        const file = new File([blob], `portfolio-${Date.now()}.${prepared.extension}`, { type: prepared.mimeType });
         form.append('file', file);
       } else {
-        form.append('file', { uri, name: `portfolio-${Date.now()}.${extension}`, type: mimeType } as any);
+        form.append('file', { uri: prepared.uri, name: `portfolio-${Date.now()}.${prepared.extension}`, type: prepared.mimeType } as any);
       }
       form.append('title', title);
       if (description) form.append('description', description);
