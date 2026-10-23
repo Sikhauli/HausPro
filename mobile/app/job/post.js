@@ -154,14 +154,22 @@ export default function PostJob() {
             try {
               await typedApi.jobs.addImage(jobId, img.uri, img.mimeType);
             } catch (e) {
-              failures.push(img);
+              failures.push({ image: img, error: e });
             }
           }
           if (failures.length > 0) {
+            const firstError = failures[0]?.error;
+            const reference = firstError?.correlationId ? ` Reference: ${firstError.correlationId}` : '';
+            const detail = firstError?.userMessage || firstError?.message;
             Alert.alert(
-              'Some photos failed to upload',
-              `${failures.length} of ${images.length} photo(s) could not be attached. The job was posted — open it to retry.`,
+              'Job posted — photos need attention',
+              `${failures.length} of ${images.length} photo(s) could not be attached.${detail ? ` ${detail}` : ' Check your connection and photo format.'}${reference}`,
+              [
+                { text: 'Later', style: 'cancel', onPress: () => router.replace('/(tabs-client)/jobs') },
+                { text: 'Open job', onPress: () => router.replace(`/job/${jobId}`) },
+              ],
             );
+            return;
           }
         }
         router.replace('/(tabs-client)/jobs');
