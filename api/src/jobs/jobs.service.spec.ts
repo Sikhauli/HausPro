@@ -72,4 +72,25 @@ describe('JobsService lifecycle controls', () => {
     expect(tx.quote.create).toHaveBeenCalledTimes(1);
   });
 
+  it('removes the stored image if creating the job asset record fails', async () => {
+    const persistenceError = new Error('database write failed');
+    const prisma = {
+      job: { findUnique: jest.fn().mockResolvedValue({
+        id: 'job-1', clientId: 'client-1', status: JobStatus.OPEN, assets: [],
+      }) },
+      jobAsset: { create: jest.fn().mockRejectedValue(persistenceError) },
+    } as any;
+    const uploads = {
+      save: jest.fn().mockResolvedValue('/uploads/job-1-photo.jpg'),
+      deleteManagedUpload: jest.fn().mockResolvedValue(undefined),
+      signedUrl: jest.fn(),
+    } as any;
+    const service = new JobsService(prisma, uploads);
+    const file = { buffer: Buffer.from('image'), mimetype: 'image/jpeg', originalname: 'photo.jpg' } as any;
+
+    await expect(service.addImage('client-1', 'job-1', file)).rejects.toBe(persistenceError);
+    expect(uploads.deleteManagedUpload).toHaveBeenCalledWith('/uploads/job-1-photo.jpg');
+    expect(uploads.signedUrl).not.toHaveBeenCalled();
+  });
+
 });
