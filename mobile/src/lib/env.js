@@ -24,7 +24,7 @@ function resolveApiUrl() {
 
   // Fallback when Metro host isn't available
   return Platform.OS === 'android'
-    ? 'http://10.0.2.2:3000/api'
+    ? 'https://hauspro.onrender.com/api'
     : 'http://localhost:3000/api';
 }
 
