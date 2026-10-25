@@ -99,6 +99,8 @@ import { PortfolioModule } from './portfolio/portfolio.module';
         UPLOAD_SIGNING_SECRET: Joi.string().min(32).when('NODE_ENV', { is: 'production', then: Joi.required(), otherwise: Joi.optional() }),
         BANK_ENCRYPTION_KEY: Joi.string().min(32).required(),
         REQUEST_BODY_LIMIT: Joi.string().default('1mb'),
+        // Opt-in Prisma query timing. Logs duration/target only, never SQL parameters.
+        DB_QUERY_METRICS: Joi.string().valid('true', 'false').default('false'),
         // Optional Upstash-compatible Redis REST cache. API remains functional without it.
         REDIS_REST_URL: Joi.string().uri({ scheme: ['https'] }).optional(),
         REDIS_REST_TOKEN: Joi.string().min(1).optional(),
