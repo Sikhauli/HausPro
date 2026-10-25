@@ -5,6 +5,7 @@ import { ThrottlerModule, ThrottlerGuard } from '@nestjs/throttler';
 import { APP_GUARD } from '@nestjs/core';
 import * as Joi from 'joi';
 import { PrismaModule } from './prisma/prisma.module';
+import { RedisCacheModule } from './common/cache/redis-cache.module';
 import { AuthModule } from './auth/auth.module';
 import { UsersModule } from './users/users.module';
 import { VerificationModule } from './verification/verification.module';
@@ -98,6 +99,9 @@ import { PortfolioModule } from './portfolio/portfolio.module';
         UPLOAD_SIGNING_SECRET: Joi.string().min(32).when('NODE_ENV', { is: 'production', then: Joi.required(), otherwise: Joi.optional() }),
         BANK_ENCRYPTION_KEY: Joi.string().min(32).required(),
         REQUEST_BODY_LIMIT: Joi.string().default('1mb'),
+        // Optional Upstash-compatible Redis REST cache. API remains functional without it.
+        REDIS_REST_URL: Joi.string().uri({ scheme: ['https'] }).optional(),
+        REDIS_REST_TOKEN: Joi.string().min(1).optional(),
 
         // Supabase (required by mobile; optional here unless the API also uses it)
         SUPABASE_URL: Joi.string().uri().optional(),
@@ -112,6 +116,7 @@ import { PortfolioModule } from './portfolio/portfolio.module';
     ThrottlerModule.forRoot([{ ttl: 60_000, limit: 120 }]), // ← enables @Cron in RefreshTokenCleanup
 
     PrismaModule,
+    RedisCacheModule,
     AuthModule,
     UsersModule,
     VerificationModule,
