@@ -14,6 +14,7 @@ export class RedisCacheService {
   private readonly endpoint: string;
   private readonly token: string;
   private warnedUnavailable = false;
+  private unavailableUntil = 0;
 
   constructor(config: ConfigService) {
     this.endpoint = (config.get<string>('REDIS_REST_URL') || '').replace(/\/+$/, '');
@@ -30,7 +31,7 @@ export class RedisCacheService {
   }
 
   async get<T>(key: string): Promise<T | null> {
-    if (!this.enabled) return null;
+    if (!this.enabled || Date.now() < this.unavailableUntil) return null;
     try {
       const result = await this.command(['GET', key]);
       if (typeof result !== 'string') return null;
@@ -42,7 +43,7 @@ export class RedisCacheService {
   }
 
   async set(key: string, value: unknown, ttlSeconds: number): Promise<void> {
-    if (!this.enabled || !Number.isInteger(ttlSeconds) || ttlSeconds < 1) return;
+    if (!this.enabled || Date.now() < this.unavailableUntil || !Number.isInteger(ttlSeconds) || ttlSeconds < 1) return;
     try {
       await this.command(['SET', key, JSON.stringify(value), 'EX', String(ttlSeconds)]);
     } catch (error) {
@@ -58,7 +59,7 @@ export class RedisCacheService {
         'Content-Type': 'application/json',
       },
       body: JSON.stringify(parts),
-      signal: AbortSignal.timeout(350),
+      signal: AbortSignal.timeout(250),
     });
 
     if (!response.ok) {
@@ -67,12 +68,14 @@ export class RedisCacheService {
 
     const payload = (await response.json()) as { result?: unknown; error?: string };
     if (payload.error) throw new Error('Redis REST command failed');
+    this.unavailableUntil = 0;
     return payload.result ?? null;
   }
 
   private warnOnce(error: unknown): void {
     if (this.warnedUnavailable) return;
     this.warnedUnavailable = true;
+    this.unavailableUntil = Date.now() + 30_000;
     const reason = error instanceof Error ? error.message : 'unknown error';
     this.logger.warn(`Redis cache unavailable; continuing without cache (${reason})`);
   }
