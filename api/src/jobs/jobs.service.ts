@@ -86,7 +86,7 @@ export class JobsService {
       : undefined;
 
     if (cacheKey && this.cache) {
-      const cached = await this.cache.get<Awaited<ReturnType<JobsService['list']>>>(cacheKey);
+      const cached = await this.cache.get<{ items: any[]; page: number; pageSize: number; total: number; hasNextPage: boolean }>(cacheKey);
       if (cached) return cached;
     }
 
