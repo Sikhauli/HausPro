@@ -1,0 +1,35 @@
+services:
+  api:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    env_file:
+      - ../.env
+    environment:
+      NODE_ENV: ${NODE_ENV:-production}
+      PORT: "3000"
+      # Render/managed-hosting proxies should not be counted here.
+      TRUST_PROXY_HOPS: ${TRUST_PROXY_HOPS:-0}
+    expose:
+      - "3000"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 20s
+      timeout: 4s
+      start_period: 30s
+      retries: 3
+
+  nginx:
+    image: nginx:stable-alpine
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      PORT: "8080"
+      NGINX_ENVSUBST_FILTER: "\$PORT"
+    ports:
+      - "${HTTP_PORT:-8080}:8080"
+    volumes:
+      - ./nginx/default.conf.template:/etc/nginx/templates/default.conf.template:ro
+    restart: unless-stopped
