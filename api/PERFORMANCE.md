@@ -7,6 +7,14 @@
 - On a free/sleeping web instance, cold starts can dominate first-request latency. Nginx cannot fix an instance that has not started yet.
 - Supabase pooler settings and database round-trip time can dominate API latency even when the Node process is healthy.
 
+## Baseline measurements
+
+Every HTTP request emits a structured `metric=http_request` log containing the matched route template, status, duration, process uptime, and a first-request-after-boot marker. The marker is a cold-start signal, not proof by itself: correlate it with platform instance/start logs. Query strings and SQL parameters are intentionally not logged.
+
+Enable `DB_QUERY_METRICS=true` in the API environment to emit `metric=db_query` records with Prisma query duration and target metadata. It is disabled by default to avoid unnecessary logging overhead. Do not add SQL parameters or raw request bodies to logs.
+
+Use your hosting log aggregation/observability tooling to calculate p50 and p95 by route and status over a defined window. Compare the same traffic mix before and after a change; separate first requests after boot from warm requests. Correlate slow HTTP requests with DB query timing and external provider latency. These logs expose per-request timings; p50/p95 are calculated by the log/metrics backend rather than guessed from one request.
+
 ## Redis cache
 
 The API has an optional short-lived Redis cache for `GET /api/jobs`. It is keyed by a hash of user ID, role, page, page size, search and status; one user's result is never intentionally reused for another user. TTL is three seconds to reduce repeated database reads without keeping job-state data stale for long. Redis failures/timeouts are fail-open: the request falls back to PostgreSQL.
