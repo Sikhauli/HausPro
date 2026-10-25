@@ -10,8 +10,10 @@ COPY package*.json ./
 RUN npm ci --no-audit
 
 COPY prisma ./prisma
-# Generate against a placeholder URL; no database connection is made here.
-RUN DATABASE_URL="postgresql://build:build@127.0.0.1:5432/hauspro?schema=public" ./node_modules/.bin/prisma generate
+# Use placeholders in the build stage only; Prisma generation does not connect to a database.
+ENV DATABASE_URL="postgresql://build:build@127.0.0.1:5432/hauspro?schema=public" \
+    DIRECT_URL="postgresql://build:build@127.0.0.1:5432/hauspro?schema=public"
+RUN ./node_modules/.bin/prisma generate
 
 COPY nest-cli.json tsconfig*.json ./
 COPY src ./src
