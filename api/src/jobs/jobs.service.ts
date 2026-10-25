@@ -1,7 +1,8 @@
-import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import {Prisma, JobStatus, PaymentStatus, QuoteStatus, Role } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { UploadsService } from '../uploads/uploads.service';
+import { RedisCacheService } from '../common/cache/redis-cache.service';
 
 const MAX_JOB_IMAGES = 6;
 
@@ -9,7 +10,11 @@ const MAX_JOB_IMAGES = 6;
 export class JobsService {
   private readonly logger = new Logger(JobsService.name);
 
-  constructor(private readonly prisma: PrismaService, private readonly uploads: UploadsService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly uploads: UploadsService,
+    @Optional() private readonly cache?: RedisCacheService,
+  ) {}
 
   async list(
     userId: string,
@@ -69,7 +74,22 @@ export class JobsService {
     };
   
     const skip = normalizedPage * normalizedPageSize;
-  
+    const cacheKey = this.cache?.enabled
+      ? this.cache.key('jobs:list', {
+          userId,
+          role,
+          page: normalizedPage,
+          pageSize: normalizedPageSize,
+          search: normalizedSearch || '',
+          status: selectedStatus || '',
+        })
+      : undefined;
+
+    if (cacheKey && this.cache) {
+      const cached = await this.cache.get<Awaited<ReturnType<JobsService['list']>>>(cacheKey);
+      if (cached) return cached;
+    }
+
     const [items, total] = await this.prisma.$transaction([
       this.prisma.job.findMany({
         where,
@@ -88,13 +108,18 @@ export class JobsService {
       })),
     );
 
-    return {
+    const result = {
       items: itemsWithSignedAssets,
       page: normalizedPage,
       pageSize: normalizedPageSize,
       total,
       hasNextPage: skip + items.length < total,
     };
+
+    // Cache writes are deliberately non-blocking so the first request pays no
+    // extra Redis round trip. The three-second TTL bounds stale job-state data.
+    if (cacheKey && this.cache) void this.cache.set(cacheKey, result, 3);
+    return result;
   }
 
   async get(userId:string,role:Role,id:string){
