@@ -15,7 +15,6 @@ export function openCookiePreferences() {
 
 export default function CookieConsentBanner() {
   const { colors: C } = useAppTheme();
-  const [choice, setChoice] = useState(null);
   const [visible, setVisible] = useState(false);
   const [customising, setCustomising] = useState(false);
   const [analytics, setAnalytics] = useState(false);
@@ -29,7 +28,6 @@ export default function CookieConsentBanner() {
       if (raw) {
         try {
           const saved = JSON.parse(raw);
-          setChoice(saved);
           setAnalytics(Boolean(saved.analytics));
           setMarketing(Boolean(saved.marketing));
           setVisible(false);
@@ -53,7 +51,6 @@ export default function CookieConsentBanner() {
     const record = { necessary: true, analytics: Boolean(next.analytics), marketing: Boolean(next.marketing), updatedAt: new Date().toISOString(), version: 1 };
     try {
       await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(record));
-      setChoice(record);
       setVisible(false);
       setCustomising(false);
     } catch {
