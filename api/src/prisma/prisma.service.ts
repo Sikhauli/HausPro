@@ -1,13 +1,13 @@
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { PrismaClient } from '@prisma/client';
-
-const queryMetricsEnabled = process.env.DB_QUERY_METRICS === 'true';
 
 @Injectable()
 export class PrismaService extends PrismaClient implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger('DB');
 
-  constructor() {
+  constructor(config: ConfigService) {
+    const queryMetricsEnabled = config.get<string>('DB_QUERY_METRICS') === 'true';
     super({
       log: queryMetricsEnabled ? [{ emit: 'event', level: 'query' }] : [],
     });
