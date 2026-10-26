@@ -18,6 +18,7 @@ jobs:
         working-directory: api
     env:
       DATABASE_URL: postgresql://postgres:postgres@localhost:5432/hauspro_test?schema=public
+      DIRECT_URL: postgresql://postgres:postgres@localhost:5432/hauspro_test?schema=public
       JWT_SECRET: ci-only-jwt-secret-0123456789abcdef0123456789
       BANK_ENCRYPTION_KEY: ci-only-bank-key-0123456789abcdef0123456789
       PAYMENT_WEBHOOK_SECRET: ci-only-webhook-secret-0123456789abcdef
