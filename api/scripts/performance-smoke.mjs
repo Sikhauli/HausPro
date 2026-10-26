@@ -49,8 +49,6 @@ let clientErrors = 0;
 let serverErrors = 0;
 let inFlight = 0;
 let maxInFlight = 0;
-const startedAt = Date.now();
-const deadline = startedAt + durationSeconds * 1000;
 
 function percentile(sorted, fraction) {
   if (!sorted.length) return null;
@@ -143,7 +141,7 @@ async function main() {
     measuredAt: new Date().toISOString(),
   };
   console.log(JSON.stringify(result, null, 2));
-  if (count === 0 || transportErrors > 0 || serverErrors > 0) process.exitCode = 1;
+  if (count === 0 || transportErrors > 0 || non2xx > 0) process.exitCode = 1;
 }
 
 main().catch(error => {
