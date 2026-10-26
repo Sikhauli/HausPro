@@ -1,5 +1,3 @@
-#!/usr/bin/env node
-
 const baseUrl = process.env.STAGING_API_BASE_URL;
 const path = process.env.PERF_TEST_PATH || '/api/health/ready';
 const durationSeconds = Number(process.env.PERF_TEST_DURATION_SECONDS || 30);
@@ -42,7 +40,6 @@ if (target.origin !== origin.origin) {
 }
 
 const samples = [];
-let completed = 0;
 let transportErrors = 0;
 let non2xx = 0;
 let clientErrors = 0;
@@ -72,7 +69,6 @@ async function request() {
     // Consume the body so connection reuse is not blocked by an unread response.
     await response.arrayBuffer();
     samples.push({ latencyMs, status: response.status });
-    completed += 1;
     if (response.status < 200 || response.status >= 300) non2xx += 1;
     if (response.status >= 400 && response.status < 500) clientErrors += 1;
     if (response.status >= 500) serverErrors += 1;
@@ -83,12 +79,6 @@ async function request() {
     console.error(`request error: ${error instanceof Error ? error.name : 'unknown'}`);
   } finally {
     inFlight -= 1;
-  }
-}
-
-async function worker() {
-  while (Date.now() < deadline) {
-    await request();
   }
 }
 
