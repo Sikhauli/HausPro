@@ -101,7 +101,9 @@ import { PortfolioModule } from './portfolio/portfolio.module';
         REQUEST_BODY_LIMIT: Joi.string().default('1mb'),
         // Opt-in Prisma query timing. Logs duration/target only, never SQL parameters.
         DB_QUERY_METRICS: Joi.string().valid('true', 'false').default('false'),
-        // Optional Upstash-compatible Redis REST cache. API remains functional without it.
+        // Optional native Redis cache. Use rediss:// for TLS; keep credentials in the deployment secret store.
+        REDIS_URL: Joi.string().uri({ scheme: ['redis', 'rediss'] }).optional(),
+        // Backwards-compatible optional Redis REST endpoint for Upstash-style providers.
         REDIS_REST_URL: Joi.string().uri({ scheme: ['https'] }).optional(),
         REDIS_REST_TOKEN: Joi.string().min(1).optional(),
 
