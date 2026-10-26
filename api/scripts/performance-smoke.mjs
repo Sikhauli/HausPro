@@ -20,12 +20,20 @@ if (origin.protocol !== 'https:') {
   console.error('Refusing to load test a non-HTTPS target.');
   process.exit(2);
 }
+if (origin.username || origin.password || origin.search || origin.hash) {
+  console.error('STAGING_API_BASE_URL must be an origin/base URL without credentials, query, or fragment.');
+  process.exit(2);
+}
 if (!Number.isInteger(durationSeconds) || durationSeconds < 5 || durationSeconds > 120) {
   console.error('PERF_TEST_DURATION_SECONDS must be an integer between 5 and 120.');
   process.exit(2);
 }
 if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > 10) {
   console.error('PERF_TEST_CONCURRENCY must be an integer between 1 and 10.');
+  process.exit(2);
+}
+if (!Number.isInteger(timeoutMs) || timeoutMs < 1000 || timeoutMs > 30_000) {
+  console.error('PERF_TEST_TIMEOUT_MS must be an integer between 1000 and 30000.');
   process.exit(2);
 }
 if (!path.startsWith('/') || path.startsWith('//')) {
@@ -74,7 +82,6 @@ async function request() {
     if (response.status >= 500) serverErrors += 1;
   } catch (error) {
     samples.push({ latencyMs: performance.now() - start, status: 0 });
-    completed += 1;
     transportErrors += 1;
     console.error(`request error: ${error instanceof Error ? error.name : 'unknown'}`);
   } finally {
@@ -92,11 +99,9 @@ async function main() {
     timestamp: new Date().toISOString(),
   }));
 
-  // Warm-up requests are excluded from the measured sample to keep the main
-  // latency distribution separate from the first connection/TLS establishment.
+  // Warm-up requests are excluded from the measured distribution.
   await Promise.all(Array.from({ length: concurrency }, () => request()));
   samples.length = 0;
-  completed = 0;
   transportErrors = 0;
   non2xx = 0;
   clientErrors = 0;
