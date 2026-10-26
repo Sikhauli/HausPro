@@ -19,7 +19,7 @@ Use your hosting log aggregation/observability tooling to calculate p50 and p95 
 
 The API has an optional short-lived Redis cache for `GET /api/jobs`. It is keyed by a hash of user ID, role, page, page size, search and status; one user's result is never intentionally reused for another user. TTL is three seconds to reduce repeated database reads without keeping job-state data stale for long. Redis failures/timeouts are fail-open: the request falls back to PostgreSQL.
 
-For Render, provision a managed Redis service with a Redis REST endpoint (for example, Upstash) and add these environment variables to the API service:
+For Render, provision a managed Redis service with a Redis REST endpoint and add these environment variables to the API service. Layerbase Redis exposes both a native TLS connection string and an Upstash-compatible REST endpoint/token. This API adapter uses the REST interface so it works with Node's built-in HTTPS fetch and avoids the Layerbase native-protocol TLS SNI requirement. In the Layerbase dashboard, open the Redis database → Connect and copy the **REST URL** and **REST token** (not the `rediss://` native connection string):
 
 - `REDIS_REST_URL`: HTTPS REST endpoint, without a trailing slash if possible.
 - `REDIS_REST_TOKEN`: bearer token for that endpoint.
@@ -27,6 +27,23 @@ For Render, provision a managed Redis service with a Redis REST endpoint (for ex
 Do not put the token in the repository or mobile app. If either variable is missing, caching is disabled. If Redis is down, API reads still work, but without the cache.
 
 This adapter uses the managed Redis REST interface; it does not speak the raw Redis TCP protocol. A plain `redis://` or `rediss://` URL is not a valid value for `REDIS_REST_URL`.
+
+## Staging deployment and controlled load test
+
+The CI workflow includes a staging CD job that runs only after the API and mobile checks pass on pushes to `base44/setup-3022c47c`. It triggers the Render staging deploy hook, waits for `/api/health/ready`, then runs a bounded GET-only smoke test (5 concurrent workers for 30 seconds) against that readiness endpoint. The script prints throughput, p50/p95/p99 latency, 4xx/5xx counts, transport errors, and error rate. This is a low-impact infrastructure baseline, not a substitute for load testing authenticated business endpoints with representative data.
+
+Configure a GitHub Environment named `staging`:
+- Environment variable `STAGING_API_BASE_URL`: the staging API origin only, e.g. `https://your-staging-service.onrender.com` (no trailing slash and no `/api` suffix).
+- Environment secret `RENDER_STAGING_DEPLOY_HOOK_URL`: the Render deploy hook URL for the **staging** service only.
+- Optional environment secret `STAGING_LOAD_TEST_TOKEN`: bearer token only if you later configure a safe, read-only authenticated load-test route. Do not use production user tokens.
+
+On the Render staging API service, set `DB_QUERY_METRICS=true`. Set `REDIS_REST_URL` and `REDIS_REST_TOKEN` from Layerbase's Redis **REST** connection panel. Keep secrets in Render/GitHub environment settings; never commit them. The CD job is skipped when `STAGING_API_BASE_URL` is not configured. It will fail clearly if the URL is configured but the Render deploy hook secret is missing.
+
+The smoke-test script can also be run manually from the repository root with Node 22 or newer:
+```sh
+STAGING_API_BASE_URL=https://your-staging-service.onrender.com node api/scripts/performance-smoke.mjs
+```
+It defaults to `GET /api/health/ready`, 30 seconds, and concurrency 5. Set `PERF_TEST_PATH` only to a safe, read-only staging endpoint. Never point the load test at production.
 
 ## Nginx
 
