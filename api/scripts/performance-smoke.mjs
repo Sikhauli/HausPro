@@ -65,9 +65,9 @@ async function request() {
       signal: AbortSignal.timeout(timeoutMs),
       redirect: 'error',
     });
-    const latencyMs = performance.now() - start;
-    // Consume the body so connection reuse is not blocked by an unread response.
+    // Consume the body so latency includes the full response and the connection can be reused.
     await response.arrayBuffer();
+    const latencyMs = performance.now() - start;
     samples.push({ latencyMs, status: response.status });
     if (response.status < 200 || response.status >= 300) non2xx += 1;
     if (response.status >= 400 && response.status < 500) clientErrors += 1;
@@ -101,6 +101,8 @@ async function main() {
   non2xx = 0;
   clientErrors = 0;
   serverErrors = 0;
+  inFlight = 0;
+  maxInFlight = 0;
 
   const measuredStart = Date.now();
   const measuredDeadline = measuredStart + durationSeconds * 1000;
