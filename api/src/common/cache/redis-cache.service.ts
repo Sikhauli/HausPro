@@ -83,6 +83,7 @@ export class RedisCacheService implements OnModuleDestroy {
       : connectTcp({ host: url.hostname, port });
 
     try {
+      socket.setTimeout(1500, () => socket.destroy(new Error('Redis connection or command timed out')));
       await this.waitForConnect(socket, url.protocol === 'rediss:');
       socket.setTimeout(1000, () => socket.destroy(new Error('Redis command timed out')));
 
