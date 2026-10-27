@@ -46,7 +46,7 @@ export default function Gate() {
     if (loading || skipping) return;
     setLoading(true);
     setTimeout(() => {
-      router.push('/(onboarding)/verify/id-upload');
+      router.push('/(onboarding)/verify/identity-check');
       setLoading(false);
     }, 60);
   }, [loading, skipping, router]);
