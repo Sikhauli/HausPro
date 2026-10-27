@@ -1,7 +1,7 @@
 name: CI
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.workflow_run.head_branch || github.ref }}
   cancel-in-progress: true
 
 on:
@@ -9,9 +9,13 @@ on:
     branches: ['**']
   pull_request:
   workflow_dispatch:
+  workflow_run:
+    workflows: ["Dependency lock refresh"]
+    types: [completed]
 
 jobs:
   api:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     name: API — migrate, build and test
     runs-on: ubuntu-latest
     defaults:
@@ -42,6 +46,9 @@ jobs:
           --health-retries 5
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.workflow_run.head_branch || github.ref_name }}
+          persist-credentials: false
       - uses: actions/setup-node@v5
         with:
           node-version: 22
@@ -58,6 +65,7 @@ jobs:
       - run: bash -n scripts/backup-restore-rehearsal.sh
 
   mobile:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     name: Mobile — typecheck
     runs-on: ubuntu-latest
     defaults:
