@@ -131,12 +131,21 @@ import { DistributedRateLimitMiddleware } from './common/distributed-rate-limit.
         REQUEST_BODY_LIMIT: Joi.string().default('1mb'),
         // Opt-in Prisma query timing. Logs duration/target only, never SQL parameters.
         DB_QUERY_METRICS: Joi.string().valid('true', 'false').default('false'),
-        // Optional native Redis cache. Use rediss:// for TLS; keep credentials in the deployment secret store.
         // Shared distributed rate limiting requires Redis in production; never silently fall back to per-process limits.
-        REDIS_URL: Joi.string().uri({ scheme: ['redis', 'rediss'] }).when('NODE_ENV', { is: 'production', then: Joi.required(), otherwise: Joi.optional() }),
-        // Backwards-compatible optional Redis REST endpoint for Upstash-style providers.
-        REDIS_REST_URL: Joi.string().uri({ scheme: ['https'] }).optional(),
-        REDIS_REST_TOKEN: Joi.string().min(1).optional(),
+        // Configure either native Redis (prefer rediss://) or a Redis REST URL plus token.
+        REDIS_URL: Joi.string().uri({ scheme: ['redis', 'rediss'] }).when('NODE_ENV', {
+          is: 'production',
+          then: Joi.when('REDIS_REST_URL', { is: Joi.exist(), then: Joi.optional(), otherwise: Joi.required() }),
+          otherwise: Joi.optional(),
+        }),
+        REDIS_REST_URL: Joi.string().uri({ scheme: ['https'] }).when('NODE_ENV', {
+          is: 'production',
+          then: Joi.when('REDIS_URL', { is: Joi.exist(), then: Joi.optional(), otherwise: Joi.required() }),
+          otherwise: Joi.optional(),
+        }),
+        REDIS_REST_TOKEN: Joi.string().min(1).when('REDIS_REST_URL', {
+          is: Joi.exist(), then: Joi.required(), otherwise: Joi.optional(),
+        }),
 
         // Supabase (required by mobile; optional here unless the API also uses it)
         SUPABASE_URL: Joi.string().uri().optional(),
