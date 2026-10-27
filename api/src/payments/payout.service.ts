@@ -656,11 +656,27 @@ export class PayoutService {
       if (!escrow || !dispute) throw new BadRequestException('Refund escrow/dispute is missing');
       if (escrow.status === EscrowStatus.REFUNDED && dispute.status === 'RESOLVED_REFUND') return;
       if (escrow.status !== EscrowStatus.DISPUTED || dispute.status !== 'UNDER_REVIEW') throw new BadRequestException('Refund settled after dispute state changed; finance review required');
-      await tx.escrowTransaction.update({ where: { id: escrow.id }, data: { status: EscrowStatus.REFUNDED } });
-      await tx.paymentIntent.update({ where: { id: escrow.paymentIntentId }, data: { status: 'REFUNDED' } });
+      const escrowClaim = await tx.escrowTransaction.updateMany({
+        where: { id: escrow.id, status: EscrowStatus.DISPUTED },
+        data: { status: EscrowStatus.REFUNDED },
+      });
+      if (escrowClaim.count !== 1) {
+        const latest = await tx.escrowTransaction.findUnique({ where: { id: escrow.id }, select: { status: true } });
+        if (latest?.status === EscrowStatus.REFUNDED) return;
+        throw new BadRequestException('Escrow state changed during refund settlement; finance review required');
+      }
+      const paymentClaim = await tx.paymentIntent.updateMany({
+        where: { id: escrow.paymentIntentId, status: 'PAID' },
+        data: { status: 'REFUNDED' },
+      });
+      if (paymentClaim.count !== 1) throw new BadRequestException('Payment state changed during refund settlement; finance review required');
+      const disputeClaim = await tx.dispute.updateMany({
+        where: { id: dispute.id, status: 'UNDER_REVIEW' },
+        data: { status: 'RESOLVED_REFUND', resolvedAt: new Date(), resolutionNote: 'Refund confirmed by payment provider' },
+      });
+      if (disputeClaim.count !== 1) throw new BadRequestException('Dispute state changed during refund settlement; finance review required');
       await tx.payoutTransfer.updateMany({ where: { escrowId: escrow.id, status: { in: ['FAILED', 'BLOCKED_CONFIG'] } }, data: { status: 'SUPERSEDED', failureReason: 'Superseded by provider-confirmed refund' } });
       await tx.job.update({ where: { id: escrow.jobId }, data: { status: JobStatus.CANCELLED } });
-      await tx.dispute.update({ where: { id: dispute.id }, data: { status: 'RESOLVED_REFUND', resolvedAt: new Date(), resolutionNote: 'Refund confirmed by payment provider' } });
       await tx.ledgerEntry.createMany({ data: [
         { idempotencyKey: `refund:${refund.id}:liability`, journalId: `refund:${refund.id}:settlement`, type: 'REFUND_SETTLED', accountCode: 'ESCROW_LIABILITY', direction: 'DEBIT', jobId: refund.jobId, escrowId: escrow.id, paymentIntentId: escrow.paymentIntentId, amountCents: refund.amountCents, currency: refund.currency, providerReference },
         { idempotencyKey: `refund:${refund.id}:clearing`, journalId: `refund:${refund.id}:settlement`, type: 'REFUND_SETTLED', accountCode: 'PROVIDER_CLEARING', direction: 'CREDIT', jobId: refund.jobId, escrowId: escrow.id, paymentIntentId: escrow.paymentIntentId, amountCents: refund.amountCents, currency: refund.currency, providerReference },
@@ -687,8 +703,22 @@ export class PayoutService {
         await tx.auditEvent.create({ data: { action: 'PAYOUT_SETTLED_WITH_ACTIVE_DISPUTE', resourceType: 'PayoutTransfer', resourceId: transfer.id, metadata: { disputeId: activeDispute.id, providerReference } } });
         return;
       }
-      await tx.escrowTransaction.update({ where: { id: escrow.id }, data: { status: EscrowStatus.RELEASED, releasedAt: new Date(), releasedBy: transfer.approvedById || null } });
-      if (authorizedResolution && activeDispute) await tx.dispute.update({ where: { id: activeDispute.id }, data: { status: 'RESOLVED_RELEASE', resolvedAt: new Date(), resolutionNote: activeDispute.reviewNote || 'Released after provider-confirmed payout', resolvedById: transfer.approvedById || undefined } });
+      const escrowClaim = await tx.escrowTransaction.updateMany({
+        where: { id: escrow.id, status: EscrowStatus.PAYOUT_PENDING },
+        data: { status: EscrowStatus.RELEASED, releasedAt: new Date(), releasedBy: transfer.approvedById || null },
+      });
+      if (escrowClaim.count !== 1) {
+        const latest = await tx.escrowTransaction.findUnique({ where: { id: escrow.id }, select: { status: true } });
+        if (latest?.status === EscrowStatus.RELEASED) return;
+        throw new BadRequestException('Escrow state changed during payout settlement; finance review required');
+      }
+      if (authorizedResolution && activeDispute) {
+        const disputeClaim = await tx.dispute.updateMany({
+          where: { id: activeDispute.id, status: 'UNDER_REVIEW' },
+          data: { status: 'RESOLVED_RELEASE', resolvedAt: new Date(), resolutionNote: activeDispute.reviewNote || 'Released after provider-confirmed payout', resolvedById: transfer.approvedById || undefined },
+        });
+        if (disputeClaim.count !== 1) throw new BadRequestException('Dispute state changed during payout settlement; finance review required');
+      }
       await tx.chat.deleteMany({ where: { jobId: escrow.jobId } });
       await tx.job.update({ where: { id: escrow.jobId }, data: { status: JobStatus.COMPLETED } });
       await tx.ledgerEntry.createMany({ data: [
