@@ -9,6 +9,7 @@ on:
       - 'mobile/package.json'
       - 'mobile/package-lock.json'
       - '.github/workflows/dependency-lock-refresh.yml'
+      - 'api/src/payments/paystack.service.ts'
   workflow_dispatch:
 
 permissions:
