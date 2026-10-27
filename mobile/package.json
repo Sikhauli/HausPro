@@ -66,7 +66,8 @@
     "ajv-keywords": "^5.1.0",
     "eslint": "^9.0.0",
     "typescript": "~6.0.3",
-    "typescript-eslint": "^8.46.0"
+    "typescript-eslint": "^8.46.0",
+    "@eslint/js": "^9.39.2"
   },
   "overrides": {
     "decode-uri-component": "^0.4.3",
