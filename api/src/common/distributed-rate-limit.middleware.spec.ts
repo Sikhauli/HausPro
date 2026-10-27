@@ -34,6 +34,7 @@ describe('DistributedRateLimitMiddleware', () => {
     await middleware.use(makeRequest() as any, res, next);
 
     expect(redis.incrementWindow).toHaveBeenCalledWith('hauspro:v1:rate-limit-v1:hashed', 60);
+    expect(redis.key).toHaveBeenCalledWith('rate-limit-v1', expect.objectContaining({ scope: 'auth-mutation', ip: expect.any(String), window: expect.any(Number) }));
     expect(res.status).toHaveBeenCalledWith(429);
     expect(res.headers['Retry-After']).toBe('60');
     expect(next).not.toHaveBeenCalled();
