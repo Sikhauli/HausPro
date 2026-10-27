@@ -29,6 +29,7 @@ export type User = z.infer<typeof UserSchema>;
 export const JobSchema = z.object({
   id: z.string(), clientId: z.string(), title: z.string(), description: z.string(),
   location: z.string().nullable().optional(), amountCents: z.number().nullable().optional(),
+  quote_count: z.number().int().nonnegative().optional(),
   currency: z.string().default('ZAR'), status: z.string(), createdAt: z.string(), updatedAt: z.string(),
   quotes: z.array(z.any()).optional(), escrow: z.any().nullable().optional(), paymentIntent: z.any().nullable().optional(),
   assets: z.array(z.object({ id: z.string(), kind: z.string(), url: z.string(), createdAt: z.string() })).default([]),
