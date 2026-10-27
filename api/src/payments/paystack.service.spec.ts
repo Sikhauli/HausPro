@@ -70,7 +70,7 @@ describe('PaystackService', () => {
     const fetchSpy = jest.spyOn(global, 'fetch').mockResolvedValue({
       ok: true,
       status: 200,
-      json: async () => ({ status: true, data: { id: 123456, status: 'pending' } }),
+      json: async () => ({ status: true, data: { id: 123456, status: 'pending', amount: 12500, currency: 'ZAR' } }),
     } as Response);
     const service = new PaystackService(config({
       PAYSTACK_MODE: 'test', PAYSTACK_SECRET_KEY: 'sk_test_example', NODE_ENV: 'test',
@@ -79,7 +79,7 @@ describe('PaystackService', () => {
       transactionReference: 'hauspro-attempt-1', amountCents: 12500, currency: 'ZAR',
       nonce: 'hauspro-refund-dispute-attempt-1', reason: 'Dispute resolution',
     });
-    expect(result).toEqual({ providerReference: '123456', status: 'pending' });
+    expect(result).toEqual({ providerReference: '123456', status: 'pending', amountCents: 12500, currency: 'ZAR' });
     expect(fetchSpy).toHaveBeenCalledWith('https://api.paystack.co/refund', expect.objectContaining({ method: 'POST' }));
     expect(JSON.parse(String(fetchSpy.mock.calls[0][1]?.body))).toMatchObject({
       transaction: 'hauspro-attempt-1', amount: 12500, currency: 'ZAR',
