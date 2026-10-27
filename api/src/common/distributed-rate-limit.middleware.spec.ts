@@ -76,4 +76,15 @@ describe('DistributedRateLimitMiddleware', () => {
     expect(res.headers['RateLimit-Remaining']).toBe('17');
     expect(next).toHaveBeenCalledTimes(1);
   });
+  it('does not consume client mutation quota for signed provider webhooks', async () => {
+    const redis = { key: jest.fn(), incrementWindow: jest.fn() } as any;
+    const middleware = new DistributedRateLimitMiddleware(redis, { get: jest.fn() } as any);
+    const next = jest.fn();
+
+    await middleware.use(makeRequest('POST', '/api/payments/webhooks/paystack') as any, makeResponse(), next);
+
+    expect(redis.incrementWindow).not.toHaveBeenCalled();
+    expect(next).toHaveBeenCalledTimes(1);
+  });
+
 });
