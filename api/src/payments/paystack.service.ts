@@ -207,7 +207,7 @@ export class PaystackService {
 
   async listSouthAfricanBanks(): Promise<Array<{ name: string; code: string; enabled_for_verification?: boolean }>> {
     const data = await this.request<Array<{ name?: string; code?: string; enabled_for_verification?: boolean }>>(
-      '/bank?currency=ZAR&perPage=200',
+      '/bank?currency=ZAR&enabled_for_verification=true&perPage=200',
       { method: 'GET' },
     );
     return (Array.isArray(data) ? data : [])
@@ -255,7 +255,7 @@ export class PaystackService {
       }),
     });
     return {
-      verified: data.verified === true && data.accountAcceptsCredits !== false && data.accountOpen !== false && data.accountHolderMatch !== false,
+      verified: data.verified === true && data.accountAcceptsCredits === true && data.accountOpen === true && data.accountHolderMatch === true,
       accountAcceptsCredits: data.accountAcceptsCredits,
       accountHolderMatch: data.accountHolderMatch,
       accountOpen: data.accountOpen,
@@ -288,7 +288,7 @@ export class PaystackService {
     return { recipientCode: data.recipient_code };
   }
 
-  private transferReference(nonce: string): string {
+  transferReferenceForNonce(nonce: string): string {
     // Paystack references must be 16–50 chars and use lowercase letters, digits,
     // underscores or dashes. Hash the internal nonce to keep it stable and bounded.
     return `hp_${createHash('sha256').update(nonce).digest('hex').slice(0, 32)}`;
@@ -314,7 +314,7 @@ export class PaystackService {
     if (!input.recipientCode || input.recipientCode.length > 100) {
       throw new ServiceUnavailableException('A verified Paystack transfer recipient is required');
     }
-    const reference = this.transferReference(input.nonce);
+    const reference = this.transferReferenceForNonce(input.nonce);
     const data = await this.request<{ reference?: string; status?: string }>('/transfer', {
       method: 'POST',
       body: JSON.stringify({

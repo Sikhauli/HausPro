@@ -350,6 +350,10 @@ model BankAccount {
   branchCode             String
   accountType            String   @default("current")
   accountTypeConfirmedAt DateTime?
+  paystackBankCode       String?
+  paystackRecipientCode  String?  @unique
+  paystackAccountVerifiedAt DateTime?
+  paystackAccountVerifiedName String?
   payoutHoldUntil        DateTime?
   lastChangedAt          DateTime?
   createdAt              DateTime @default(now())

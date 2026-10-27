@@ -1,12 +1,14 @@
-import { BadRequestException, ForbiddenException, Injectable } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable } from '@nestjs/common';
+import { Role } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { PaystackService } from '../payments/paystack.service';
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'crypto';
 import { ConfigService } from '@nestjs/config';
 import * as bcrypt from 'bcryptjs';
 
 @Injectable()
 export class BankService {
-  constructor(private readonly prisma: PrismaService, private readonly config: ConfigService) {}
+  constructor(private readonly prisma: PrismaService, private readonly config: ConfigService, private readonly paystack: PaystackService) {}
 
   private key(secret?: string): Buffer {
     const configured = secret || this.config.get<string>('BANK_ENCRYPTION_KEY');
@@ -48,7 +50,64 @@ export class BankService {
     return { id: account.id, userId: account.userId, accountHolder: account.accountHolder, bankName: account.bankName,
       accountNumber: '••••' + account.accountNumberLast4, accountNumberLast4: account.accountNumberLast4,
       branchCode: account.branchCode, accountType: account.accountType, accountTypeConfirmedAt: account.accountTypeConfirmedAt,
-      payoutHoldUntil: account.payoutHoldUntil, createdAt: account.createdAt, updatedAt: account.updatedAt };
+      payoutHoldUntil: account.payoutHoldUntil, paystackAccountVerified: Boolean(account.paystackRecipientCode && account.paystackAccountVerifiedAt),
+      paystackAccountVerifiedAt: account.paystackAccountVerifiedAt, createdAt: account.createdAt, updatedAt: account.updatedAt };
+  }
+
+  async listPaystackBanks() {
+    if (this.config.get<string>('PAYSTACK_MODE', 'mock') !== 'test' || this.config.get<string>('PAYSTACK_ACCOUNT_VALIDATION_ENABLED') !== 'true') {
+      throw new BadRequestException('Paystack bank validation is available only when explicitly enabled in test mode');
+    }
+    return (await this.paystack.listSouthAfricanBanks()).map(({ name, code }) => ({ name, code }));
+  }
+
+  async verifyPaystackAccount(userId: string, input: {
+    bankCode: string; holderType: 'personal' | 'business';
+    documentType: 'identityNumber' | 'passportNumber' | 'businessRegistrationNumber';
+    documentNumber: string; currentPassword: string;
+  }) {
+    if (this.config.get<string>('PAYSTACK_MODE', 'mock') !== 'test' || this.config.get<string>('PAYSTACK_ACCOUNT_VALIDATION_ENABLED') !== 'true') {
+      throw new BadRequestException('Paystack account validation is disabled outside explicitly enabled test mode');
+    }
+    const [account, user] = await Promise.all([
+      this.prisma.bankAccount.findUnique({ where: { userId } }),
+      this.prisma.user.findUnique({ where: { id: userId }, select: { role: true, passwordHash: true } }),
+    ]);
+    if (!account || !user || user.role !== Role.PRO) throw new ForbiddenException('A professional payout account is required');
+    if (!(await bcrypt.compare(input.currentPassword, user.passwordHash))) throw new ForbiddenException('Current password is incorrect');
+    if (input.holderType === 'business' && input.documentType !== 'businessRegistrationNumber') throw new BadRequestException('Business accounts require a business registration number');
+    if (input.holderType === 'personal' && !['identityNumber', 'passportNumber'].includes(input.documentType)) throw new BadRequestException('Personal accounts require an identity number or passport number');
+
+    const banks = await this.paystack.listSouthAfricanBanks();
+    const bank = banks.find((item) => item.code === input.bankCode);
+    if (!bank) throw new BadRequestException('Selected bank is not enabled for Paystack South African account validation');
+
+    // Identity document numbers are sent to Paystack for this request only; never persist or log them.
+    const validation = await this.paystack.validateSouthAfricanAccount({
+      bankCode: bank.code, accountNumber: this.dec(account.accountNumberEncrypted), accountName: account.accountHolder,
+      accountType: input.holderType, documentType: input.documentType, documentNumber: input.documentNumber,
+    });
+    if (!validation.verified || validation.accountAcceptsCredits !== true || validation.accountHolderMatch !== true || validation.accountOpen !== true) {
+      throw new BadRequestException(validation.verificationMessage || 'Paystack could not verify this account for incoming transfers');
+    }
+    const recipient = await this.paystack.createSouthAfricanTransferRecipient({
+      name: account.accountHolder, accountNumber: this.dec(account.accountNumberEncrypted), bankCode: bank.code,
+      description: 'HausPro verified professional payout account',
+    });
+    const verifiedAt = new Date();
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const changed = await tx.bankAccount.updateMany({
+        where: { id: account.id, userId, accountNumberEncrypted: account.accountNumberEncrypted },
+        data: { bankName: bank.name, paystackBankCode: bank.code, paystackRecipientCode: recipient.recipientCode,
+          paystackAccountVerifiedAt: verifiedAt, paystackAccountVerifiedName: account.accountHolder },
+      });
+      if (changed.count !== 1) throw new ConflictException('Bank details changed during verification; verify the current account again');
+      await tx.auditEvent.create({ data: { userId, action: 'PAYSTACK_PAYOUT_ACCOUNT_VERIFIED', resourceType: 'BankAccount', resourceId: account.id,
+        metadata: { bankName: bank.name, bankCode: bank.code, accountNumberLast4: account.accountNumberLast4, recipientCreated: true } } });
+      return tx.bankAccount.findUniqueOrThrow({ where: { id: account.id } });
+    });
+    return { verified: true, bankName: updated.bankName, accountNumber: '••••' + updated.accountNumberLast4,
+      verifiedAt: updated.paystackAccountVerifiedAt, message: 'Bank account verified with Paystack Test Mode. Live payouts remain disabled.' };
   }
 
   async save(userId: string, d: { accountHolder: string; bankName: string; accountNumber?: string; branchCode: string; accountType?: string; currentPassword?: string }) {
@@ -79,8 +138,10 @@ export class BankService {
     const result = await this.prisma.$transaction(async (tx) => {
       const account = await tx.bankAccount.upsert({
         where: { userId },
-        update: { accountHolder, bankName, accountNumberLast4: last4, accountNumberEncrypted: encrypted, branchCode, accountType, accountTypeConfirmedAt: changedAt, lastChangedAt: changedAt, payoutHoldUntil },
-        create: { userId, accountHolder, bankName, accountNumberLast4: last4, accountNumberEncrypted: encrypted, branchCode, accountType, accountTypeConfirmedAt: changedAt, lastChangedAt: changedAt, payoutHoldUntil },
+        update: { accountHolder, bankName, accountNumberLast4: last4, accountNumberEncrypted: encrypted, branchCode, accountType, accountTypeConfirmedAt: changedAt, lastChangedAt: changedAt, paystackBankCode: null, paystackRecipientCode: null,
+          paystackAccountVerifiedAt: null, paystackAccountVerifiedName: null, payoutHoldUntil },
+        create: { userId, accountHolder, bankName, accountNumberLast4: last4, accountNumberEncrypted: encrypted, branchCode, accountType, accountTypeConfirmedAt: changedAt, lastChangedAt: changedAt, paystackBankCode: null, paystackRecipientCode: null,
+          paystackAccountVerifiedAt: null, paystackAccountVerifiedName: null, payoutHoldUntil },
       });
       await tx.auditEvent.create({ data: { userId, action: 'PAYOUT_BANK_ACCOUNT_UPDATED', resourceType: 'BankAccount', resourceId: account.id,
         metadata: { bankName, accountNumberLast4: last4, branchCode, accountType, accountNumberChanged: Boolean(accountNumber), payoutHoldUntil: payoutHoldUntil.toISOString() } } });

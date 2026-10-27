@@ -81,9 +81,16 @@ import { SentryErrorReporter } from './common/observability/sentry-error-reporte
         PAYSTACK_LIVE_PAYMENTS_ENABLED: Joi.string().valid('true', 'false').default('false').when('PAYSTACK_MODE', {
           is: 'live', then: Joi.valid('true').required(), otherwise: Joi.optional(),
         }),
-        // Paystack transfers are deliberately not wired into this release. Never enable payout workers
-        // until recipient verification, dual approval, idempotent transfer submission and reconciliation are tested.
-        PAYSTACK_PAYOUTS_ENABLED: Joi.string().valid('false').default('false'),
+        // Sandbox payout acceptance may be enabled only in test mode. Live payouts remain hard-disabled.
+        PAYSTACK_PAYOUTS_ENABLED: Joi.string().valid('true', 'false').when('PAYSTACK_MODE', {
+          is: 'test', then: Joi.string().valid('true', 'false').default('false'),
+          otherwise: Joi.string().valid('false').default('false'),
+        }),
+        PAYSTACK_LIVE_PAYOUTS_ENABLED: Joi.string().valid('false').default('false'),
+        PAYSTACK_ACCOUNT_VALIDATION_ENABLED: Joi.string().valid('true', 'false').when('PAYSTACK_MODE', {
+          is: 'test', then: Joi.string().valid('true', 'false').default('false'),
+          otherwise: Joi.string().valid('false').default('false'),
+        }),
         ESCROW_AUTO_RELEASE_HOURS: Joi.number().integer().min(24).max(720).default(72),
         ESCROW_PROOF_REVIEW_HOURS: Joi.number().integer().min(24).max(168).default(48),
         UNPAID_ACCEPTED_JOB_EXPIRY_HOURS: Joi.number().integer().min(1).max(168).default(24),
