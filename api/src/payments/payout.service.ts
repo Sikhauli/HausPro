@@ -99,7 +99,9 @@ export class PayoutService {
       orderBy: { confirmedAt: 'asc' }, take: 20,
     });
     for (const escrow of candidates) {
-      if (escrow.job.disputes.length || !escrow.pro.bankAccount || !escrow.pro.bankAccount.accountTypeConfirmedAt || (escrow.pro.bankAccount.payoutHoldUntil && escrow.pro.bankAccount.payoutHoldUntil > new Date()) || escrow.currency !== 'ZAR') continue;
+      if (escrow.job.disputes.length || !escrow.pro.bankAccount || !escrow.pro.bankAccount.accountTypeConfirmedAt ||
+        !escrow.pro.bankAccount.paystackRecipientCode || !escrow.pro.bankAccount.paystackAccountVerifiedAt ||
+        (escrow.pro.bankAccount.payoutHoldUntil && escrow.pro.bankAccount.payoutHoldUntil > new Date()) || escrow.currency !== 'ZAR') continue;
       const exists = await this.prisma.payoutTransfer.findUnique({ where: { escrowId: escrow.id } });
       if (!exists) {
         const nonce = `hauspro-${escrow.id}-${randomUUID()}`;
@@ -121,70 +123,53 @@ export class PayoutService {
     if (this.config.get<string>('PAYSTACK_PAYOUTS_ENABLED') !== 'true') return;
     const blocked = await this.prisma.payoutTransfer.findMany({
       where: { status: 'NEEDS_REVIEW', failureReason: 'Payout is on hold after bank-detail change' },
-      include: {
-        escrow: {
-          include: {
-            pro: { include: { bankAccount: true } },
-            job: { include: { disputes: { where: { status: { in: ['OPEN', 'UNDER_REVIEW'] } } } } },
-          },
-        },
-      },
+      include: { escrow: { include: { pro: { include: { bankAccount: true } }, job: { include: { disputes: { where: { status: { in: ['OPEN', 'UNDER_REVIEW'] } } } } } } },
       take: 50, orderBy: { updatedAt: 'asc' },
     });
-    let bankMap: Record<string, string> = {};
-    try { const raw = JSON.parse(this.config.get<string>('STITCH_BANK_ID_MAP_JSON', '{}')) as Record<string, string>; bankMap = Object.fromEntries(Object.entries(raw).map(([key, value]) => [key.trim().toLowerCase(), value])); } catch { bankMap = {}; }
     for (const transfer of blocked) {
-
-      const escrow = transfer.escrow; 
+      const escrow = transfer.escrow;
       const account = escrow.pro.bankAccount;
-
-      if (
-        escrow.status !== EscrowStatus.CONFIRMED || 
-        !account?.accountTypeConfirmedAt || !account.payoutHoldUntil || 
-        account.payoutHoldUntil > new Date() || !bankMap[account.bankName.trim().toLowerCase()] || 
-        escrow.job.disputes.length || escrow.currency !== 'ZAR'
-      ) continue;
-
-      const bankHoldUntil = account.payoutHoldUntil;
-
+      if (escrow.status !== EscrowStatus.CONFIRMED || !account?.accountTypeConfirmedAt ||
+          !account.paystackRecipientCode || !account.paystackAccountVerifiedAt ||
+          !account.payoutHoldUntil || account.payoutHoldUntil > new Date() ||
+          escrow.job.disputes.length || escrow.currency !== 'ZAR') continue;
       await this.prisma.$transaction(async (tx) => {
         const claimed = await tx.escrowTransaction.updateMany({ where: { id: escrow.id, status: EscrowStatus.CONFIRMED }, data: { status: EscrowStatus.PAYOUT_PENDING } });
         if (!claimed.count) return;
         await tx.payoutTransfer.updateMany({ where: { id: transfer.id, status: 'NEEDS_REVIEW', failureReason: 'Payout is on hold after bank-detail change' }, data: { status: 'QUEUED', failureReason: null, nextAttemptAt: new Date() } });
-        await tx.auditEvent.create({ 
-          data: { 
-            userId: transfer.proId, 
-            action: 'PAYOUT_REQUEUED_AFTER_BANK_HOLD', 
-            resourceType: 'PayoutTransfer', 
-            resourceId: transfer.id, 
-            metadata: { 
-              escrowId: escrow.id, 
-              bankHoldUntil: bankHoldUntil.toISOString() 
-            } 
-          } 
-        });
+        await tx.auditEvent.create({ data: { userId: transfer.proId, action: 'PAYOUT_REQUEUED_AFTER_BANK_HOLD', resourceType: 'PayoutTransfer', resourceId: transfer.id, metadata: { escrowId: escrow.id, bankHoldUntil: account.payoutHoldUntil.toISOString() } } });
       });
     }
   }
 
+
   @DistributedCron('*/45 * * * * *', 'payments.process-payouts')
   async processQueuedPayouts() {
-    // Do not mutate ambiguous transfer states while this provider's payout adapter is disabled.
     if (this.config.get<string>('PAYSTACK_PAYOUTS_ENABLED') !== 'true') return;
-    await this.prisma.payoutTransfer.updateMany({ where: { status: 'SUBMITTING', updatedAt: { lt: new Date(Date.now() - 2 * 60_000) } }, data: { status: 'QUEUED', nextAttemptAt: new Date() } });
     const transfers = await this.prisma.payoutTransfer.findMany({ where: { status: 'QUEUED', nextAttemptAt: { lte: new Date() } }, take: 10, orderBy: { createdAt: 'asc' } });
-    let bankMap: Record<string, string> = {};
-    try { const raw = JSON.parse(this.config.get<string>('STITCH_BANK_ID_MAP_JSON', '{}')) as Record<string, string>; bankMap = Object.fromEntries(Object.entries(raw).map(([key, value]) => [key.trim().toLowerCase(), value])); } catch { bankMap = {}; }
     for (const transfer of transfers) {
-      const claim = await this.prisma.payoutTransfer.updateMany({ where: { id: transfer.id, status: 'QUEUED' }, data: { status: 'SUBMITTING', attempts: { increment: 1 } } });
+      const providerReference = this.paystack.transferReferenceForNonce(transfer.nonce);
+      const claim = await this.prisma.payoutTransfer.updateMany({
+        where: { id: transfer.id, status: 'QUEUED' },
+        data: { status: 'SUBMITTING', providerReference, attempts: { increment: 1 } },
+      });
       if (!claim.count) continue;
-      const escrow = await this.prisma.escrowTransaction.findUnique({ where: { id: transfer.escrowId }, include: { pro: { include: { bankAccount: true } }, job: { include: { disputes: { where: { status: { in: ['OPEN', 'UNDER_REVIEW'] } } } } } } });
+      const escrow = await this.prisma.escrowTransaction.findUnique({
+        where: { id: transfer.escrowId },
+        include: { pro: { include: { bankAccount: true } }, job: { include: { disputes: { where: { status: { in: ['OPEN', 'UNDER_REVIEW'] } } } } } },
+      });
       const account = escrow?.pro.bankAccount;
-      const bankId = account ? bankMap[account.bankName.trim().toLowerCase()] : undefined;
       const resolutionDispute = transfer.resolutionDisputeId ? escrow?.job.disputes.find((d) => d.id === transfer.resolutionDisputeId && d.status === 'UNDER_REVIEW') : undefined;
-      if (!escrow || escrow.status !== EscrowStatus.PAYOUT_PENDING || !account || !account.accountTypeConfirmedAt || (account.payoutHoldUntil && account.payoutHoldUntil > new Date()) || !bankId || (escrow.job.disputes.length > 0 && !resolutionDispute)) {
-        const configurationBlocked = Boolean(escrow && account && (!account.accountTypeConfirmedAt || !bankId));
-        await this.prisma.payoutTransfer.update({ where: { id: transfer.id }, data: { status: configurationBlocked ? 'BLOCKED_CONFIG' : 'NEEDS_REVIEW', failureReason: !account?.accountTypeConfirmedAt ? 'Professional must confirm the payout account type after migration' : account?.payoutHoldUntil && account.payoutHoldUntil > new Date() ? 'Payout is on hold after bank-detail change' : !bankId ? 'Missing or unverified Stitch bank ID mapping' : 'Payout eligibility changed before submission' } });
+      if (!escrow || escrow.status !== EscrowStatus.PAYOUT_PENDING || !account || !account.accountTypeConfirmedAt ||
+          !account.paystackRecipientCode || !account.paystackAccountVerifiedAt ||
+          (account.payoutHoldUntil && account.payoutHoldUntil > new Date()) ||
+          (escrow.job.disputes.length > 0 && !resolutionDispute) || transfer.currency !== 'ZAR') {
+        const configurationBlocked = Boolean(escrow && (!account || !account.accountTypeConfirmedAt || !account.paystackRecipientCode || !account.paystackAccountVerifiedAt));
+        const failureReason = !account?.accountTypeConfirmedAt ? 'Professional must confirm the payout account type'
+          : !account?.paystackRecipientCode || !account.paystackAccountVerifiedAt ? 'Professional must verify the payout account with Paystack'
+          : account?.payoutHoldUntil && account.payoutHoldUntil > new Date() ? 'Payout is on hold after bank-detail change'
+          : !escrow ? 'Escrow is missing' : 'Payout eligibility changed before submission';
+        await this.prisma.payoutTransfer.update({ where: { id: transfer.id }, data: { status: configurationBlocked ? 'BLOCKED_CONFIG' : 'NEEDS_REVIEW', failureReason } });
         if (escrow && escrow.status === EscrowStatus.PAYOUT_PENDING) {
           const restoreStatus = resolutionDispute ? EscrowStatus.DISPUTED : escrow.job.disputes.length ? EscrowStatus.PAYOUT_PENDING : EscrowStatus.CONFIRMED;
           if (restoreStatus !== EscrowStatus.PAYOUT_PENDING) await this.prisma.escrowTransaction.updateMany({ where: { id: escrow.id, status: EscrowStatus.PAYOUT_PENDING }, data: { status: restoreStatus } });
@@ -192,33 +177,37 @@ export class PayoutService {
         continue;
       }
       try {
-        const result = await this.stitch.createDisbursement({
-          nonce: transfer.nonce, amountCents: transfer.amountCents, currency: transfer.currency,
-          accountHolder: account.accountHolder, accountNumber: this.bank.dec(account.accountNumberEncrypted), bankId,
-          accountType: account.accountType, email: escrow.pro.email, phoneNumber: escrow.pro.phone || undefined,
-        });
-        await this.handleProviderDisbursement({ providerReference: result.providerReference, nonce: transfer.nonce, status: result.status });
+        const result = await this.paystack.initiateTransfer({ nonce: transfer.nonce, amountCents: transfer.amountCents, currency: transfer.currency, recipientCode: account.paystackRecipientCode, reason: `HausPro payout ${transfer.jobId}` });
+        await this.handleProviderDisbursement({ providerReference: result.providerReference, nonce: transfer.nonce, status: this.mapPaystackTransferStatus(result.status) });
       } catch (error) {
-        // Network timeouts can happen after Stitch accepted the request. Reconcile by the stable nonce before retrying.
         try {
-          const existing = await this.stitch.getDisbursementByNonce(transfer.nonce);
+          const existing = await this.paystack.verifyTransfer(providerReference);
           if (existing) {
-            await this.prisma.payoutTransfer.update({ where: { id: transfer.id }, data: { providerReference: existing.providerReference, status: 'SUBMITTED', submittedAt: new Date(), failureReason: null } });
-            await this.handleProviderDisbursement({ providerReference: existing.providerReference, nonce: transfer.nonce, status: existing.status });
+            if (existing.amount !== transfer.amountCents || String(existing.currency).toUpperCase() !== transfer.currency) {
+              await this.prisma.payoutTransfer.update({ where: { id: transfer.id }, data: { status: 'SETTLED_REVIEW', failureReason: 'Paystack transfer amount/currency mismatch; finance review required' } });
+              await this.prisma.auditEvent.create({ data: { action: 'PAYSTACK_TRANSFER_MISMATCH', resourceType: 'PayoutTransfer', resourceId: transfer.id, metadata: { providerReference, expectedAmountCents: transfer.amountCents, actualAmountCents: existing.amount ?? null, expectedCurrency: transfer.currency, actualCurrency: existing.currency ?? null } } });
+              continue;
+            }
+            await this.handleProviderDisbursement({ providerReference, nonce: transfer.nonce, status: this.mapPaystackTransferStatus(String(existing.status || 'pending')) });
             continue;
           }
-        } catch { /* preserve the original failure and retry/reconcile later using the same nonce */ }
+        } catch {
+          await this.prisma.payoutTransfer.update({ where: { id: transfer.id }, data: { status: 'SUBMITTED', providerReference, failureReason: 'Paystack transfer submission outcome is ambiguous; reconciliation required' } });
+          this.logger.error(`paystack.payout_ambiguous transfer=${transfer.id}`);
+          continue;
+        }
         const attempts = transfer.attempts + 1;
         const terminal = attempts >= 8;
         await this.prisma.payoutTransfer.update({ where: { id: transfer.id }, data: {
-          status: terminal ? 'NEEDS_REVIEW' : 'QUEUED', failureReason: error instanceof Error ? error.message.slice(0, 400) : 'Provider error',
+          status: terminal ? 'NEEDS_REVIEW' : 'QUEUED', providerReference,
+          failureReason: error instanceof Error ? error.message.slice(0, 400) : 'Paystack transfer submission failed',
           nextAttemptAt: new Date(Date.now() + Math.min(6 * 60 * 60_000, 30_000 * 2 ** Math.min(attempts, 9))),
         } });
-        // Keep escrow PAYOUT_PENDING after an ambiguous provider timeout. Retry uses the same nonce.
-        this.logger.error(`payout submission failed transfer=${transfer.id} attempt=${attempts}`);
+        this.logger.error(`paystack.payout_submission_failed transfer=${transfer.id} attempt=${attempts}`);
       }
     }
   }
+
 
   async handleVerifiedStitchWebhook(event: { eventId: string; eventType: 'disbursement' | 'refund'; payloadHash: string; providerReference: string; nonce?: string; status: string; reason?: string }) {
     let record = await this.prisma.providerWebhookEvent.findUnique({ where: { provider_eventId: { provider: 'stitch', eventId: event.eventId } } });
@@ -254,16 +243,41 @@ export class PayoutService {
   @DistributedCron('*/5 * * * *', 'payments.reconcile-payouts')
   async reconcileSubmittedPayouts() {
     if (this.config.get<string>('PAYSTACK_PAYOUTS_ENABLED') !== 'true') return;
-    const stale = await this.prisma.payoutTransfer.findMany({ where: { status: { in: ['SUBMITTED', 'SETTLED_REVIEW', 'PAUSED', 'NEEDS_REVIEW'] }, updatedAt: { lt: new Date(Date.now() - 60_000) } }, take: 25, orderBy: { updatedAt: 'asc' } });
+    const stale = await this.prisma.payoutTransfer.findMany({
+      where: { status: { in: ['SUBMITTED', 'SETTLED_REVIEW', 'PAUSED', 'NEEDS_REVIEW'] }, updatedAt: { lt: new Date(Date.now() - 60_000) } },
+      take: 25, orderBy: { updatedAt: 'asc' },
+    });
     for (const transfer of stale) {
+      const reference = transfer.providerReference || this.paystack.transferReferenceForNonce(transfer.nonce);
       try {
-        const result = await this.stitch.getDisbursementByNonce(transfer.nonce);
-        if (result) await this.handleProviderDisbursement({ providerReference: result.providerReference, nonce: transfer.nonce, status: result.status });
-      } catch (error) { this.logger.warn(`payout reconciliation deferred transfer=${transfer.id}`); }
+        const result = await this.paystack.verifyTransfer(reference);
+        if (!result) continue;
+        if (result.amount !== transfer.amountCents || String(result.currency).toUpperCase() !== transfer.currency) {
+          await this.prisma.payoutTransfer.update({ where: { id: transfer.id }, data: { status: 'SETTLED_REVIEW', failureReason: 'Paystack reconciliation amount/currency mismatch' } });
+          await this.prisma.auditEvent.create({ data: { action: 'PAYSTACK_TRANSFER_RECONCILIATION_MISMATCH', resourceType: 'PayoutTransfer', resourceId: transfer.id, metadata: { providerReference: reference, expectedAmountCents: transfer.amountCents, actualAmountCents: result.amount ?? null, expectedCurrency: transfer.currency, actualCurrency: result.currency ?? null } } });
+          continue;
+        }
+        await this.handleProviderDisbursement({ providerReference: reference, nonce: transfer.nonce, status: this.mapPaystackTransferStatus(String(result.status || 'pending')) });
+      } catch {
+        this.logger.warn(`paystack.payout_reconciliation_deferred transfer=${transfer.id}`);
+      }
     }
   }
 
-  async handleProviderDisbursement(event: { providerReference: string; nonce?: string; status: string; reason?: string }) {
+
+  private mapPaystackTransferStatus(status: string): string {
+    switch (status.toLowerCase()) {
+      case 'success': return 'DisbursementCompleted';
+      case 'failed': return 'DisbursementError';
+      case 'reversed': return 'DisbursementReversed';
+      case 'otp': return 'DisbursementPaused';
+      case 'pending':
+      case 'processing':
+      default: return 'DisbursementPending';
+    }
+  }
+
+  async handleProviderDisbursement(event: { providerReference: string; nonce?: string; status: string; reason?: string })
     const transfer = await this.prisma.payoutTransfer.findFirst({ where: { OR: [{ providerReference: event.providerReference }, ...(event.nonce ? [{ nonce: event.nonce }] : [])] } });
     if (!transfer) return { received: true, ignored: true };
     if (transfer.status === 'REVERSED' && event.status !== 'DisbursementReversed') return { received: true, ignored: true };
@@ -326,9 +340,9 @@ export class PayoutService {
     if (!transfer || !['FAILED', 'BLOCKED_CONFIG'].includes(transfer.status)) throw new BadRequestException('Only provider-confirmed failures or configuration-blocked payouts can be retried; reconcile ambiguous payouts first');
     const escrow = await this.prisma.escrowTransaction.findUnique({ where: { id: transfer.escrowId }, include: { job: { include: { disputes: { where: { status: { in: ['OPEN', 'UNDER_REVIEW'] } } } } }, pro: { include: { bankAccount: true } } } });
     if (!escrow || escrow.status !== EscrowStatus.CONFIRMED || escrow.job.disputes.length) throw new BadRequestException('Escrow must be confirmed with no active dispute before retrying a payout');
-    if (!escrow.pro.bankAccount?.accountTypeConfirmedAt) throw new BadRequestException('Professional must confirm payout bank account details before retrying');
+    if (!escrow.pro.bankAccount?.accountTypeConfirmedAt || !escrow.pro.bankAccount.paystackRecipientCode || !escrow.pro.bankAccount.paystackAccountVerifiedAt) throw new BadRequestException('Professional must confirm and verify Paystack payout bank details before retrying');
     if (escrow.pro.bankAccount.payoutHoldUntil && escrow.pro.bankAccount.payoutHoldUntil > new Date()) throw new BadRequestException('Payout is temporarily held after bank-detail changes');
-    if (this.config.get<string>('PAYSTACK_PAYOUTS_ENABLED') !== 'true') throw new BadRequestException('Real Stitch payouts are not enabled');
+    if (this.config.get<string>('PAYSTACK_PAYOUTS_ENABLED') !== 'true') throw new BadRequestException('Paystack payouts are disabled unless explicitly enabled in test mode');
     const nonce = `hauspro-payout-retry-${transfer.id}-${randomUUID()}`;
     await this.prisma.$transaction(async (tx) => {
       const changed = await tx.escrowTransaction.updateMany({ where: { id: escrow.id, status: EscrowStatus.CONFIRMED }, data: { status: EscrowStatus.PAYOUT_PENDING } });
@@ -369,13 +383,13 @@ export class PayoutService {
 
   async resolveDisputeRelease(actorId: string, disputeId: string, note: string) {
     await this.ensureAdmin(actorId);
-    if (this.config.get<string>('PAYSTACK_PAYOUTS_ENABLED') !== 'true') throw new BadRequestException('Real Stitch payouts must be configured before resolving a dispute by release');
+    if (this.config.get<string>('PAYSTACK_PAYOUTS_ENABLED') !== 'true') throw new BadRequestException('Paystack payouts are disabled unless explicitly enabled in test mode');
     const dispute = await this.prisma.dispute.findUnique({ where: { id: disputeId }, include: { job: { include: { escrow: true } } } });
     const escrow = dispute?.job.escrow;
     if (!dispute || !escrow || dispute.status !== 'UNDER_REVIEW' || escrow.status !== EscrowStatus.DISPUTED) throw new BadRequestException('Dispute must be under review with unsettled disputed escrow');
     const account = await this.prisma.bankAccount.findUnique({ where: { userId: escrow.proId } });
     if (escrow.currency !== 'ZAR') throw new BadRequestException('Dispute payouts currently support ZAR only');
-    if (!account || !account.accountTypeConfirmedAt) throw new BadRequestException('Professional must confirm a payout account and account type before dispute release');
+    if (!account || !account.accountTypeConfirmedAt || !account.paystackRecipientCode || !account.paystackAccountVerifiedAt) throw new BadRequestException('Professional must confirm and verify a Paystack payout account before dispute release');
     if (account.payoutHoldUntil && account.payoutHoldUntil > new Date()) throw new BadRequestException('Payout is temporarily held after bank-detail changes');
     const existingPayout = await this.prisma.payoutTransfer.findUnique({ where: { escrowId: escrow.id } });
     if (existingPayout && !['FAILED', 'BLOCKED_CONFIG'].includes(existingPayout.status)) throw new BadRequestException('An existing payout requires reconciliation before a dispute release can be submitted');

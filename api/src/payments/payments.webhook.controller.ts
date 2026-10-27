@@ -73,6 +73,14 @@ export class PaymentsWebhookController {
       });
     }
 
+    if (['transfer.success', 'transfer.failed', 'transfer.reversed'].includes(eventType)) {
+      const reference = String(payload.data?.reference || '');
+      if (!reference || reference.length > 100) throw new BadRequestException('Paystack transfer webhook is missing a reference');
+      const status = eventType === 'transfer.success' ? 'DisbursementCompleted'
+        : eventType === 'transfer.reversed' ? 'DisbursementReversed' : 'DisbursementError';
+      return this.payouts.handleProviderDisbursement({ providerReference: reference, status, reason: payload.data?.reason });
+    }
+
     if (!['charge.success', 'charge.failed'].includes(eventType)) {
       // Acknowledge unrelated events; they do not alter payment state.
       return { received: true, ignored: true, event: eventType };
