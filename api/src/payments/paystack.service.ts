@@ -120,7 +120,7 @@ export class PaystackService {
 
     // Paystack expects amounts in the currency's minor unit (cents for ZAR).
     // Use a unique, URL-safe reference for each attempt and never trust a client amount.
-    const reference = input.externalReference.replace(/[^a-zA-Z0-9.=\-]/g, '-').slice(0, 50);
+    const reference = input.externalReference.replace(/[^a-zA-Z0-9.=-]/g, '-').slice(0, 50);
     const data = await this.request<{ authorization_url?: string; reference?: string }>('/transaction/initialize', {
       method: 'POST',
       body: JSON.stringify({
