@@ -102,7 +102,7 @@ import { DistributedRateLimitMiddleware } from './common/distributed-rate-limit.
         VERIFICATION_ASSET_RETENTION_DAYS: Joi.number().integer().min(30).max(3650).default(365),
         // VerifyNow is called only from the API. Production must use a server-side secret.
         VERIFYNOW_API_KEY: Joi.string().empty('').when('NODE_ENV', { is: 'production', then: Joi.required(), otherwise: Joi.optional() }),
-        VERIFYNOW_MODE: Joi.string().valid('sandbox', 'production').default('sandbox'),
+        VERIFYNOW_MODE: Joi.string().valid('sandbox', 'production').when('NODE_ENV', { is: 'production', then: Joi.valid('production').required(), otherwise: Joi.string().valid('sandbox', 'production').default('sandbox') }),
         S3_BUCKET: Joi.string().empty('').when('NODE_ENV', { is: 'production', then: Joi.required(), otherwise: Joi.optional() }),
         S3_ENDPOINT: Joi.string().empty('').uri().optional(),
         S3_FORCE_PATH_STYLE: Joi.boolean().default(false),
