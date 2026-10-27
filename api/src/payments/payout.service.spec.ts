@@ -112,4 +112,34 @@ describe('PayoutService release guard', () => {
     expect(aggregationSql.some((query: string) => query.includes('GROUP BY "journalId", "currency"') && query.includes('LIMIT 100'))).toBe(true);
   });
 
+
+  it('treats a concurrent refund settlement as idempotent after the escrow compare-and-set loses', async () => {
+    const tx = {
+      refundTransfer: { findUnique: jest.fn().mockResolvedValue({ id: 'refund-1', escrowId: 'escrow-1', disputeId: 'dispute-1', jobId: 'job-1', amountCents: 5000, currency: 'ZAR' }) },
+      escrowTransaction: {
+        findUnique: jest.fn()
+          .mockResolvedValueOnce({ id: 'escrow-1', status: 'DISPUTED', paymentIntentId: 'payment-1' })
+          .mockResolvedValueOnce({ status: 'REFUNDED' }),
+        updateMany: jest.fn().mockResolvedValue({ count: 0 }),
+      },
+      dispute: { findUnique: jest.fn().mockResolvedValue({ id: 'dispute-1', status: 'UNDER_REVIEW' }) },
+      paymentIntent: { updateMany: jest.fn() },
+      payoutTransfer: { updateMany: jest.fn() },
+      job: { update: jest.fn() },
+      ledgerEntry: { createMany: jest.fn() },
+      auditEvent: { create: jest.fn() },
+    } as any;
+    const prisma = { $transaction: jest.fn((callback: (client: any) => unknown) => callback(tx)) } as any;
+    const service = new PayoutService(prisma, {} as any, {} as any, {} as any, {} as any, {} as any);
+
+    await expect(service.settleRefund('refund-1', 'paystack-refund-1')).resolves.toBeUndefined();
+
+    expect(tx.escrowTransaction.updateMany).toHaveBeenCalledWith({
+      where: { id: 'escrow-1', status: 'DISPUTED' },
+      data: { status: 'REFUNDED' },
+    });
+    expect(tx.paymentIntent.updateMany).not.toHaveBeenCalled();
+    expect(tx.ledgerEntry.createMany).not.toHaveBeenCalled();
+  });
+
 });
