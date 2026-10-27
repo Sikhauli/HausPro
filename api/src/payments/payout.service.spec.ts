@@ -142,4 +142,35 @@ describe('PayoutService release guard', () => {
     expect(tx.ledgerEntry.createMany).not.toHaveBeenCalled();
   });
 
+  it('does not duplicate ledger postings when concurrent payout settlement loses the escrow claim', async () => {
+    const tx = {
+      payoutTransfer: { findUnique: jest.fn().mockResolvedValue({
+        id: 'payout-1', escrowId: 'escrow-1', proId: 'pro-1', jobId: 'job-1',
+        amountCents: 9000, currency: 'ZAR', platformFeeCents: 1000, approvedById: 'admin-1',
+      }) },
+      escrowTransaction: {
+        findUnique: jest.fn()
+          .mockResolvedValueOnce({ id: 'escrow-1', jobId: 'job-1', status: 'PAYOUT_PENDING' })
+          .mockResolvedValueOnce({ status: 'RELEASED' }),
+        updateMany: jest.fn().mockResolvedValue({ count: 0 }),
+      },
+      dispute: { findFirst: jest.fn().mockResolvedValue(null) },
+      ledgerEntry: { createMany: jest.fn() },
+      auditEvent: { create: jest.fn() },
+      chat: { deleteMany: jest.fn() },
+      job: { update: jest.fn() },
+    } as any;
+    const prisma = { $transaction: jest.fn((callback: (client: any) => unknown) => callback(tx)) } as any;
+    const service = new PayoutService(prisma, {} as any, {} as any, {} as any, {} as any, {} as any);
+
+    await expect((service as any).settle('payout-1', 'paystack-ref-1')).resolves.toBeUndefined();
+
+    expect(tx.escrowTransaction.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: 'escrow-1', status: 'PAYOUT_PENDING' },
+    }));
+    expect(tx.ledgerEntry.createMany).not.toHaveBeenCalled();
+    expect(tx.auditEvent.create).not.toHaveBeenCalled();
+    expect(tx.job.update).not.toHaveBeenCalled();
+  });
+
 });
