@@ -43,23 +43,37 @@ export class VerifyNowService {
     if (!apiKey) throw new ServiceUnavailableException('Identity verification is not configured. Please try again later.');
     if (!VerifyNowService.isValidSouthAfricanId(idNumber)) throw new BadRequestException('Enter a valid 13-digit South African ID number.');
 
-    const idDocument = await this.requestDocumentCheck(apiKey, mode, front, back);
-    const doc = idDocument.results?.id_verification ?? idDocument.results?.document_verification ?? {};
-    const extractedId = String(doc.document_number ?? doc.id_number ?? doc.IDNumber ?? '').replace(/\D/g, '');
-    if (extractedId && extractedId !== idNumber) {
-      throw new BadRequestException('The ID number on your document does not match the number entered. Check the number or retake your photos.');
-    }
+    const profile = await this.prisma.profile.findUnique({ where: { userId }, select: { verificationStatus: true } });
+    if (profile?.verificationStatus === 'VERIFIED') throw new BadRequestException('Your account is already verified.');
 
-    const faceMatch = await this.requestFaceMatch(apiKey, mode, idNumber, selfie);
-    const documentStatus = this.normalizeStatus(doc.status ?? doc.verification_status);
-    const faceStatus = this.normalizeStatus(faceMatch.results?.face_match?.status ?? faceMatch.results?.status);
-    const approved = documentStatus === 'approved' && faceStatus === 'approved';
-
-    // Persist evidence only after provider calls complete. Raw ID numbers and provider
-    // image payloads are never written to our database or application logs.
+    // Run malware scanning and private storage before sending images to the provider.
     const savedFront = await this.uploads.save(front, 'verification');
     const savedBack = await this.uploads.save(back, 'verification');
     const savedSelfie = await this.uploads.save(selfie, 'verification');
+
+    let idDocument: ProviderResult;
+    let faceMatch: ProviderResult;
+    let documentStatus = '';
+    let faceStatus = '';
+    let approved = false;
+    try {
+      idDocument = await this.requestDocumentCheck(apiKey, mode, front, back);
+      const doc = idDocument.results?.id_verification ?? idDocument.results?.document_verification ?? {};
+      const extractedId = String(doc.document_number ?? doc.id_number ?? doc.IDNumber ?? '').replace(/\\D/g, '');
+      if (extractedId && extractedId !== idNumber) {
+        throw new BadRequestException('The ID number on your document does not match the number entered. Check the number or retake your photos.');
+      }
+
+      faceMatch = await this.requestFaceMatch(apiKey, mode, idNumber, selfie);
+      documentStatus = this.normalizeStatus(doc.status ?? doc.verification_status);
+      faceStatus = this.normalizeStatus(faceMatch.results?.face_match?.status ?? faceMatch.results?.status);
+      approved = documentStatus === 'approved' && faceStatus === 'approved';
+    } catch (error) {
+      await Promise.all([savedFront, savedBack, savedSelfie].map((path) => this.uploads.deleteManagedUpload(path).catch(() => undefined)));
+      throw error;
+    }
+
+    // Raw ID numbers and provider image payloads are never written to our database or logs.
     await this.verification.asset(userId, VerificationAssetKind.ID_FRONT, savedFront);
     await this.verification.asset(userId, VerificationAssetKind.ID_BACK, savedBack);
     await this.verification.asset(userId, VerificationAssetKind.SELFIE, savedSelfie);
