@@ -3,9 +3,8 @@ import { Pressable, ScrollView, Text, View } from 'react-native';
 import { useQuery } from '@tanstack/react-query';
 import { useRouter } from 'expo-router';
 import { useTheme } from '../../src/theme/theme';
-import { typedApi } from '../../src/core/api/client';
+import { typedApi, type AdminAnalyticsResponse, type AdminAnalyticsTrend } from '../../src/core/api/client';
 
-type Trend = { date: string; newUsers: number; newJobs: number; paidPayments: number; grossVolumeCents: number };
 type CountRow = { status?: string; role?: string; currency?: string; count: number; amountCents?: number };
 
 function money(cents: number, currency = 'ZAR') {
@@ -35,9 +34,9 @@ export default function AdminAnalyticsScreen() {
   const router = useRouter();
   const [days, setDays] = useState(30);
   const query = useQuery({ queryKey: ['admin', 'analytics', days], queryFn: () => typedApi.admin.analytics(days), staleTime: 60_000, refetchOnWindowFocus: false });
-  const data: any = query.data ?? {};
-  const summary = data.summary ?? {};
-  const trends: Trend[] = data.trends ?? [];
+  const data: AdminAnalyticsResponse | undefined = query.data;
+  const summary = data?.summary;
+  const trends: AdminAnalyticsTrend[] = data?.trends ?? [];
   const chart = useMemo(() => trends.slice(-14), [trends]);
   const maxUsers = Math.max(1, ...chart.map((item) => item.newUsers));
   const maxJobs = Math.max(1, ...chart.map((item) => item.newJobs));
@@ -81,13 +80,13 @@ export default function AdminAnalyticsScreen() {
           </View>)}
           <Text style={{ color: theme.muted, fontSize: 10, marginTop: 12 }}>Legend: primary = new users; grey = new jobs.</Text>
         </View>
-        <Breakdown title="Users by role" rows={data.usersByRole ?? []} theme={theme} />
-        <Breakdown title="Jobs by status" rows={data.jobsByStatus ?? []} theme={theme} />
-        <Breakdown title="Payments by status" rows={data.paymentsByStatus ?? []} theme={theme} />
-        <Breakdown title="Escrows by status" rows={data.escrowsByStatus ?? []} theme={theme} />
-        <Breakdown title="Disputes by status" rows={data.disputesByStatus ?? []} theme={theme} />
-        <Breakdown title="Paid volume by currency" rows={data.paidVolumeByCurrency ?? []} theme={theme} amount />
-        <Text style={{ color: theme.muted, fontSize: 10, marginTop: 16 }}>Generated {data.generatedAt ? new Date(data.generatedAt).toLocaleString() : '—'}. Financial figures are based on recorded paid payment intents and are not a substitute for provider settlement reconciliation.</Text>
+        <Breakdown title="Users by role" rows={data?.usersByRole ?? []} theme={theme} />
+        <Breakdown title="Jobs by status" rows={data?.jobsByStatus ?? []} theme={theme} />
+        <Breakdown title="Payments by status" rows={data?.paymentsByStatus ?? []} theme={theme} />
+        <Breakdown title="Escrows by status" rows={data?.escrowsByStatus ?? []} theme={theme} />
+        <Breakdown title="Disputes by status" rows={data?.disputesByStatus ?? []} theme={theme} />
+        <Breakdown title="Paid volume by currency" rows={data?.paidVolumeByCurrency ?? []} theme={theme} amount />
+        <Text style={{ color: theme.muted, fontSize: 10, marginTop: 16 }}>Generated {data?.generatedAt ? new Date(data.generatedAt).toLocaleString() : '—'}. Financial figures are based on recorded paid payment intents and are not a substitute for provider settlement reconciliation.</Text>
         <Pressable onPress={() => query.refetch()} style={{ alignSelf: 'flex-start', paddingVertical: 14 }}><Text style={{ color: theme.primary, fontWeight: '700' }}>Refresh analytics</Text></Pressable>
       </>
     }
