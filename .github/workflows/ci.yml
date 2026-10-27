@@ -24,6 +24,9 @@ jobs:
       BANK_ENCRYPTION_KEY: ci-only-bank-key-0123456789abcdef0123456789
       PAYMENT_WEBHOOK_SECRET: ci-only-webhook-secret-0123456789abcdef
       UPLOAD_SIGNING_SECRET: ci-only-upload-secret-0123456789abcdef
+      NODE_ENV: test
+      PAYSTACK_MODE: mock
+      E2E_ENABLED: 'true'
     services:
       postgres:
         image: postgres:16
