@@ -49,10 +49,7 @@ export class PaymentsWebhookController {
       throw new BadRequestException('Invalid Paystack webhook JSON');
     }
     const eventType = String(payload.event || '');
-    const reference = String(payload.data?.reference || '');
-    if (!eventType || !reference || reference.length > 100) {
-      throw new BadRequestException('Paystack webhook is missing event type or transaction reference');
-    }
+    if (!eventType) throw new BadRequestException('Paystack webhook is missing an event type');
 
     const refundEvents: Record<string, string> = {
       'refund.pending': 'pending',
@@ -79,6 +76,11 @@ export class PaymentsWebhookController {
     if (!['charge.success', 'charge.failed'].includes(eventType)) {
       // Acknowledge unrelated events; they do not alter payment state.
       return { received: true, ignored: true, event: eventType };
+    }
+
+    const reference = String(payload.data?.reference || '');
+    if (!reference || reference.length > 100) {
+      throw new BadRequestException('Paystack charge webhook is missing a transaction reference');
     }
 
     let status = eventType === 'charge.success' ? 'success' : 'failed';
