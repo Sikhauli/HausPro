@@ -230,7 +230,7 @@ export class PaystackService {
     verificationMessage?: string;
   }> {
     if (this.mode === 'mock') throw new ServiceUnavailableException('Paystack account validation is unavailable in mock mode');
-    if (!/^\\d{6,20}$/.test(input.accountNumber) || !/^\\d{3,12}$/.test(input.bankCode)) {
+    if (!/^\d{6,20}$/.test(input.accountNumber) || !/^\d{3,12}$/.test(input.bankCode)) {
       throw new ServiceUnavailableException('Valid South African bank and account details are required');
     }
     if (!input.accountName.trim() || !input.documentNumber.trim()) {
@@ -270,7 +270,7 @@ export class PaystackService {
     description: string;
   }): Promise<{ recipientCode: string }> {
     if (this.mode === 'mock') throw new ServiceUnavailableException('Paystack transfer recipients are unavailable in mock mode');
-    if (!input.name.trim() || !/^\\d{6,20}$/.test(input.accountNumber) || !/^\\d{3,12}$/.test(input.bankCode)) {
+    if (!input.name.trim() || !/^\d{6,20}$/.test(input.accountNumber) || !/^\d{3,12}$/.test(input.bankCode)) {
       throw new ServiceUnavailableException('Verified South African bank details are required to create a transfer recipient');
     }
     const data = await this.request<{ recipient_code?: string }>('/transferrecipient', {
