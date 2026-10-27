@@ -26,7 +26,9 @@ For local development, keep:
 - `PAYSTACK_CALLBACK_URL` set to a controlled HTTPS callback URL (use a local HTTPS tunnel only for local testing).
 - `PAYMENT_WEBHOOK_SECRET` set to a separate random value of at least 32 characters for internal canonical-event signing.
 - `PAYSTACK_LIVE_PAYMENTS_ENABLED=false`.
-- `PAYSTACK_PAYOUTS_ENABLED=false`.
+- `PAYSTACK_PAYOUTS_ENABLED=false` by default; sandbox-only enablement is accepted only with `PAYSTACK_MODE=test`.
+- `PAYSTACK_ACCOUNT_VALIDATION_ENABLED=false` by default; account verification is test-mode only.
+- `PAYSTACK_LIVE_PAYOUTS_ENABLED=false`; live transfers remain hard-disabled.
 
 Register the API webhook URL `https://<development-api-host>/api/payments/webhooks/paystack` in Paystack Test Mode. Paystack sends `x-paystack-signature`; the API verifies it using HMAC-SHA512 over the exact raw request body. For `charge.success`, the API also calls Paystack's transaction verification endpoint and checks reference, amount in minor units, currency, and success status before funding escrow. Do not treat the browser redirect as proof of payment.
 
@@ -42,13 +44,14 @@ The API must have network access to Paystack for sandbox checkout, verification,
 
 ## Financial controls
 
-Paystack checkout is implemented; Paystack transfers/payouts are not implemented in this release. The payout worker is explicitly gated by `PAYSTACK_PAYOUTS_ENABLED`, and config validation only permits it to remain false. Legacy Stitch environment flags must not enable payouts.
+Paystack checkout, South African account-validation primitives, transfer-recipient creation, and a sandbox transfer adapter are implemented. Payout processing is disabled by default; `PAYSTACK_PAYOUTS_ENABLED=true` is accepted only when `PAYSTACK_MODE=test`. Live mode rejects that setting and `PAYSTACK_LIVE_PAYOUTS_ENABLED` is pinned to false. Legacy Stitch flags do not enable transfers.
 
 Do not enable real payments or payouts until:
 - Paystack sandbox tests pass with the account's actual Test Mode keys and webhook.
 - Payment, escrow, and ledger entries reconcile by reference and currency.
 - Refund creation/status callbacks and idempotent settlement are integrated and tested with Paystack.
-- Transfer recipient/account verification, dual approval, transfer submission, and payout reconciliation have a provider-supported implementation.
+- Verify a professional's South African payout account in Paystack Test Mode using `GET /api/bank-account/paystack-banks` and `POST /api/bank-account/verify-paystack`. The latter requires the current password and the bank's account-validation identity fields. Identity document numbers are sent to Paystack for that request only and are not stored in HausPro.
+- For controlled sandbox payout acceptance, set `PAYSTACK_MODE=test`, `PAYSTACK_ACCOUNT_VALIDATION_ENABLED=true`, and `PAYSTACK_PAYOUTS_ENABLED=true`. Transfers use stable hashed references, compare provider amount/currency before ledger settlement, and reconcile ambiguous outcomes. Live payouts remain disabled.
 - Finance and security owners approve the operating model. Paystack transfer availability and supported currencies must be confirmed for the HausPro South African account.
 
 ## Private identity uploads and retention
@@ -96,7 +99,8 @@ Use a dedicated test database and test accounts. Never run destructive acceptanc
 ## Known release blockers not solved by the automated checks
 
 - No real Paystack sandbox transaction/refund has been executed from this workspace; credentials and a reachable development webhook are still required.
-- Paystack transfers/payouts, recipient/account verification, and transfer reconciliation remain intentionally disabled.
+- No real Paystack sandbox transaction, refund, or transfer has been executed from this workspace; credentials and a reachable development webhook are still required. Live payouts remain hard-disabled.
+- The encrypted backup/restore rehearsal runs monthly in GitHub Actions and can also be started manually. It uses a disposable test database and ephemeral encryption identity; production restore rehearsal still requires an operator-controlled disposable target and protected age identity.
 - Sentry and operations-webhook integrations are implemented but require production endpoints and a verified external alert-delivery test.
 - Backup/restore and k6 load-test scripts are added but have not been run against real infrastructure.
 - Full mobile-device E2E, deep-link, offline/network-failure, and high-concurrency capacity testing still require an approved environment and device/provider access.
