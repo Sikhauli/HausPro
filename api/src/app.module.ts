@@ -31,6 +31,7 @@ import { DeliveryModule } from './delivery/delivery.module';
 import { UploadsModule } from './uploads/uploads.module';
 import { PortfolioModule } from './portfolio/portfolio.module';
 import { SentryErrorReporter } from './common/observability/sentry-error-reporter.service';
+import { DistributedRateLimitMiddleware } from './common/distributed-rate-limit.middleware';
 
 @Module({
   imports: [
@@ -127,7 +128,8 @@ import { SentryErrorReporter } from './common/observability/sentry-error-reporte
         // Opt-in Prisma query timing. Logs duration/target only, never SQL parameters.
         DB_QUERY_METRICS: Joi.string().valid('true', 'false').default('false'),
         // Optional native Redis cache. Use rediss:// for TLS; keep credentials in the deployment secret store.
-        REDIS_URL: Joi.string().uri({ scheme: ['redis', 'rediss'] }).optional(),
+        // Shared distributed rate limiting requires Redis in production; never silently fall back to per-process limits.
+        REDIS_URL: Joi.string().uri({ scheme: ['redis', 'rediss'] }).when('NODE_ENV', { is: 'production', then: Joi.required(), otherwise: Joi.optional() }),
         // Backwards-compatible optional Redis REST endpoint for Upstash-style providers.
         REDIS_REST_URL: Joi.string().uri({ scheme: ['https'] }).optional(),
         REDIS_REST_TOKEN: Joi.string().min(1).optional(),
@@ -171,6 +173,6 @@ import { SentryErrorReporter } from './common/observability/sentry-error-reporte
 })
 export class AppModule implements NestModule {
   configure(consumer: MiddlewareConsumer) {
-    consumer.apply(CorrelationMiddleware, RequestLoggerMiddleware).forRoutes('{*path}');
+    consumer.apply(CorrelationMiddleware, RequestLoggerMiddleware, DistributedRateLimitMiddleware).forRoutes('{*path}');
   }
 }
