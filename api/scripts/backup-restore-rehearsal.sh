@@ -35,8 +35,12 @@ echo "Creating encrypted database backup: $backup_file"
 pg_dump --format=custom --no-owner --no-privileges "$SOURCE_DATABASE_URL" | age --encrypt --recipient "$BACKUP_AGE_RECIPIENT" --output "$backup_file"
 
 echo "Restoring into disposable database: $restore_db"
+# Render the archive to SQL and stream it into psql. Filter the PG17+ transaction_timeout
+# SET emitted by newer pg_dump clients so the rehearsal can restore into an older supported server.
 age --decrypt --identity "$BACKUP_AGE_IDENTITY_FILE" "$backup_file" |
-  pg_restore --clean --if-exists --no-owner --no-privileges --exit-on-error --dbname="$RESTORE_DATABASE_URL"
+  pg_restore --clean --if-exists --no-owner --no-privileges --file=- |
+  sed -E '/^SET transaction_timeout[[:space:]]*=/d' |
+  psql "$RESTORE_DATABASE_URL" -v ON_ERROR_STOP=1
 
 count_table() {
   psql "$1" -Atqc "SELECT count(*) FROM \"$2\""
