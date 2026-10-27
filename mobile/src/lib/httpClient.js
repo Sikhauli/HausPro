@@ -53,16 +53,12 @@ async function refreshAccessToken() {
         throw error;
       }
       let response;
-      try {
-        response = await fetchWithTimeout(`${ENV.apiUrl}/auth/refresh`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ refreshToken, devicePlatform: ['ios', 'android'].includes(Platform.OS) ? Platform.OS : 'web' }),
-        });
-      } catch (error) {
-        // Network/timeout failures are transient; keep the refresh token for retry.
-        throw error;
-      }
+      // Network/timeout failures are transient; keep the refresh token for retry.
+      response = await fetchWithTimeout(`${ENV.apiUrl}/auth/refresh`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ refreshToken, devicePlatform: ['ios', 'android'].includes(Platform.OS) ? Platform.OS : 'web' }),
+      });
       const body = await parse(response);
       if (!response.ok) {
         const error = makeError(body, response.status);
