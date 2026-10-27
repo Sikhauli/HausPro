@@ -15,7 +15,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: dependency-lock-refresh-${{ github.ref }}
+  group: dependency-lock-refresh-v2-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
