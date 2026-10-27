@@ -189,4 +189,35 @@ describe('PaystackService', () => {
     });
     expect((await enabled.initiateTransfer(input)).providerReference).toBe(reference);
   });
+  it('returns a reconciliation-required error for an ambiguous provider timeout', async () => {
+    const fetchSpy = jest.spyOn(global, 'fetch').mockRejectedValue(new Error('socket timed out'));
+    const service = new PaystackService(config({
+      PAYSTACK_MODE: 'test', PAYSTACK_SECRET_KEY: 'sk_test_example',
+    }));
+
+    await expect(service.verifyTransaction('transaction-ref-1')).rejects.toThrow(
+      'Paystack is temporarily unreachable; payment status must be reconciled before retrying',
+    );
+    expect(fetchSpy).toHaveBeenCalledWith(
+      'https://api.paystack.co/transaction/verify/transaction-ref-1',
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
+  });
+
+  it('keeps live payout transfers disabled even if the general payout switch is enabled', async () => {
+    const fetchSpy = jest.spyOn(global, 'fetch');
+    const service = new PaystackService(config({
+      PAYSTACK_MODE: 'live',
+      PAYSTACK_SECRET_KEY: 'sk_live_example',
+      PAYSTACK_PAYOUTS_ENABLED: 'true',
+      PAYSTACK_LIVE_PAYOUTS_ENABLED: 'false',
+    }));
+
+    await expect(service.initiateTransfer({
+      nonce: 'live-payout-attempt', amountCents: 12500, currency: 'ZAR',
+      recipientCode: 'RCP_live', reason: 'Must remain disabled',
+    })).rejects.toThrow('Live Paystack transfers are explicitly disabled');
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
 });
