@@ -5,12 +5,13 @@ import { useRouter } from 'expo-router';
 import { useTheme } from '../../src/theme/theme';
 import { typedApi, type AdminAnalyticsResponse, type AdminAnalyticsTrend } from '../../src/core/api/client';
 
+type Theme = ReturnType<typeof useTheme>;
 type CountRow = { status?: string; role?: string; currency?: string; count: number; amountCents?: number };
 
 function money(cents: number, currency = 'ZAR') {
   return new Intl.NumberFormat('en-ZA', { style: 'currency', currency, maximumFractionDigits: 0 }).format((cents || 0) / 100);
 }
-function Metric({ label, value, theme }: { label: string; value: string | number; theme: any }) {
+function Metric({ label, value, theme }: { label: string; value: string | number; theme: Theme }) {
   return <View style={{ width: '48%', padding: 14, borderRadius: 14, borderWidth: 1, borderColor: theme.border, backgroundColor: theme.surface, marginBottom: 10 }}>
     <Text style={{ color: theme.muted, fontSize: 11 }}>{label}</Text>
     <Text numberOfLines={1} style={{ color: theme.text, fontSize: 20, fontWeight: '800', marginTop: 7 }}>{String(value)}</Text>
@@ -20,7 +21,7 @@ function Breakdown({ title, rows, theme, amount = false }: { title: string; rows
   return <View style={{ padding: 14, borderRadius: 14, borderWidth: 1, borderColor: theme.border, backgroundColor: theme.surface, marginTop: 12 }}>
     <Text style={{ color: theme.text, fontWeight: '800', marginBottom: 10 }}>{title}</Text>
     {!rows.length ? <Text style={{ color: theme.muted }}>No data for this period.</Text> : rows.map((row, index) =>
-      <View key={String(row.status || row.role || index)} style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 8, borderTopWidth: index ? 1 : 0, borderTopColor: theme.border }}>
+      <View key={String(row.status || row.role || row.currency || index)} style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 8, borderTopWidth: index ? 1 : 0, borderTopColor: theme.border }}>
         <Text style={{ color: theme.muted, flex: 1, fontSize: 12 }}>{(row.status || row.role || row.currency || 'Unknown').replace(/_/g, ' ')}</Text>
         <Text style={{ color: theme.text, fontWeight: '700', fontSize: 12 }}>{row.count}</Text>
         {amount && <Text style={{ color: theme.text, marginLeft: 10, fontSize: 12 }}>{money(row.amountCents || 0, row.currency || 'ZAR')}</Text>}
