@@ -61,6 +61,34 @@ export class RedisCacheService implements OnModuleDestroy {
     }
   }
 
+  /**
+   * Atomically increments a fixed-window counter in Redis and assigns its TTL
+   * on the first hit. Unlike GET/SET, the Lua script cannot lose increments
+   * when several API replicas receive requests simultaneously.
+   *
+   * Returns null when Redis is not configured or temporarily unavailable.
+   * Callers protecting production-sensitive routes must fail closed on null.
+   */
+  async incrementWindow(key: string, ttlSeconds: number): Promise<number | null> {
+    if (!this.enabled || Date.now() < this.unavailableUntil) return null;
+    if (!key || key.length > 512 || !Number.isInteger(ttlSeconds) || ttlSeconds < 1 || ttlSeconds > 86400) {
+      throw new Error('Invalid Redis fixed-window counter arguments');
+    }
+
+    const script = "local count = redis.call('INCR', KEYS[1]); if count == 1 then redis.call('EXPIRE', KEYS[1], ARGV[1]); end; return count";
+    try {
+      const result = this.redisUrl
+        ? await this.nativeCommand(['EVAL', script, '1', key, String(ttlSeconds)])
+        : await this.restCommand(['EVAL', script, '1', key, String(ttlSeconds)]);
+      const count = typeof result === 'number' ? result : Number(result);
+      if (!Number.isSafeInteger(count) || count < 1) throw new Error('Redis returned an invalid fixed-window counter');
+      return count;
+    } catch (error) {
+      this.warnOnce(error);
+      return null;
+    }
+  }
+
   async onModuleDestroy(): Promise<void> {
     // Connections are short-lived and closed after each command.
   }
