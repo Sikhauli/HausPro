@@ -23,6 +23,8 @@ describe('VerificationService identity retention', () => {
     };
     const prisma = {
       verification: { findMany: jest.fn().mockResolvedValue([candidate]) },
+      $queryRaw: jest.fn().mockResolvedValue([{ ownerToken: 'test-owner' }]),
+      $executeRaw: jest.fn().mockResolvedValue(1),
       $transaction: jest.fn((callback: (value: typeof tx) => unknown) => callback(tx)),
     } as any;
     const uploads = { deleteManagedUpload: jest.fn().mockResolvedValue(undefined) } as any;
@@ -53,6 +55,8 @@ describe('VerificationService identity retention', () => {
     };
     const prisma = {
       verification: { findMany: jest.fn().mockResolvedValue([candidate]) },
+      $queryRaw: jest.fn().mockResolvedValue([{ ownerToken: 'test-owner' }]),
+      $executeRaw: jest.fn().mockResolvedValue(1),
       $transaction: jest.fn((callback: (value: typeof tx) => unknown) => callback(tx)),
     } as any;
     const uploads = {
