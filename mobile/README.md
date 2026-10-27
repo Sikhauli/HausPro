@@ -1,78 +1,47 @@
-# Haus Pro Mobile — Enterprise React Native Frontend
+# Haus Pro Mobile
 
-This is the mobile frontend scaffold built from the supplied **HAUS PRO Development Workflow for AI Command**.
+React Native + Expo Router client for the HausPro NestJS API. The existing screens and visual design are retained; API and production hardening should not introduce an unrequested redesign.
 
-## Architecture judgment
+## Architecture
 
-The source document is strong as an operational build protocol. It correctly prioritizes:
+- `app/` contains Expo Router screens, including client, professional and admin flows.
+- `src/core/api/client.ts` centralizes typed API contracts and authenticated requests.
+- `src/lib/httpClient` owns HTTP transport and auth/session handling.
+- `src/theme/` contains the shared design tokens.
+- The API is the business and authorization boundary. The mobile client must not connect directly to PostgreSQL or contain provider secrets.
 
-1. ledger before checkout;
-2. verification before money movement;
-3. idempotency + correlation IDs;
-4. offline-first mutation queues;
-5. RLS and pgTAP;
-6. signed Stitch webhooks;
-7. reconciliation and kill switches.
+## Local development
 
-The frontend therefore follows the same boundaries: components do not call Supabase directly; API access is centralized in `src/lib/api.js`; mutations can be routed through the offline queue; and sensitive payment/verification state is rendered as server state rather than inferred from browser redirects.
-
-## Important limitation
-
-The supplied file references a separate **v2** document for exact database columns, RPC signatures, Edge Function request/response contracts and screen specifications. That v2 document was not included. I have therefore NOT invented a full backend contract. The API layer uses the exact function/RPC names explicitly present in the supplied workflow and keeps payload mapping centralized so it can be aligned to v2 without rewriting screens.
-
-Before production, reconcile `src/lib/api.js` with the actual generated Supabase types and v2 schema.
-
-## UI direction
-
-- Enterprise single-pane mobile UI
-- 10–12px default body typography
-- high-density cards and controls
-- dark/light theme
-- explicit status badges
-- offline banner
-- queue visibility
-- payment state that does not trust redirect completion
-- verification gating
-- client and professional workspaces
-
-## Run
+From `mobile/`:
 
 ```bash
-cp .env.example .env
-pnpm install
-pnpm start
+npm ci --legacy-peer-deps
+npm run typecheck
+npm run check:routes
+npx expo start
 ```
 
-For a real device, configure the dev/staging Supabase URL and anon key. Never put `SUPABASE_SERVICE_ROLE_KEY`, Stitch secrets, or WhatsApp secrets in the mobile app.
+For a physical device, set `EXPO_PUBLIC_API_URL` to a reachable development API URL in the local environment. Local development may use HTTP on a trusted development network; do not use HTTP for production.
 
-## Dependencies
+## Production build configuration
 
-The supplied project is currently on Expo SDK 57 / React Native 0.86.x. Keep the Expo SDK family aligned when installing/upgrading packages.
+The EAS `production` profile sets `EXPO_PUBLIC_ENV=production`. Before running a production build, configure `EXPO_PUBLIC_API_URL` in the EAS build environment to the canonical **HTTPS** API base URL, including the `/api` prefix, for example:
 
-## Backend contracts still required
+```text
+EXPO_PUBLIC_API_URL=https://api.example.com/api
+EXPO_PUBLIC_ENV=production
+```
 
-From the supplied workflow, the mobile app expects these named operations to exist:
+The app intentionally fails the production bundle if `EXPO_PUBLIC_API_URL` is missing, malformed, uses HTTP, or points to localhost. This prevents a release build from silently targeting a developer machine. Replace the example domain with the actual deployed API domain; do not copy the example literally.
 
-- `rpc-gateway`
-- `auth-login` (for non-email identifier login if supported)
-- `upload-verification-photo`
-- `stitch-create-payment`
-- RPCs: `accept_quote`, `submit_proof`, `client_confirm_completion`
-- gateway RPC routes: `profile.set_role`, `verification.create`, `verification.phone_otp`, `verification.submit`, `create_job`, `create_quote`, `open_dispute`, `pro_bank_account.upsert`
+Only public client configuration may use `EXPO_PUBLIC_*` variables. Never place JWT signing secrets, database credentials, bank encryption keys, Paystack/Stitch private keys, webhook secrets, or storage credentials in the mobile app.
 
-These are centralized in `src/lib/api.js`.
+## Admin analytics
 
-## Production hardening still required
+The admin dashboard links to `/admin/analytics`. It uses the authenticated `GET /api/admin/analytics?days=30` endpoint, supports 7/30/90-day trends, and shows aggregate user/job/payment/escrow/dispute metrics and paid volume by currency. Access control remains server-side through the admin role and MFA guards; hiding a screen in the client is not an authorization control.
 
-- exact v2 contract alignment
-- generated DB types
-- Sentry SDK + PII redaction
-- real MMKV queue worker with dependency ordering/DLQ
-- certificate pinning
-- jailbreak/root detection
-- screen-capture protection on checkout/bank screens
-- biometric/device binding if required by threat model
-- complete automated offline test harness
-- real payment polling after Stitch return
-- secure upload implementation using the server-issued storage path
-- E2E tests on low-end Android
+Financial analytics are operational aggregates, not bank settlement proof. Use the API's provider reconciliation and ledger views for financial operations. Live payouts remain unavailable until the provider and reconciliation process are approved.
+
+## CI checks
+
+The repository CI validates Prisma, builds the API, applies migrations to a disposable PostgreSQL database, runs API tests, checks Expo routes and TypeScript, and exports the mobile JavaScript bundles for Android and iOS. These checks do not replace EAS signing, device testing, staging-provider verification, accessibility review, or a production backup/restore rehearsal.
