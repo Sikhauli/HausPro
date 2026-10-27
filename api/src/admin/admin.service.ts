@@ -244,6 +244,9 @@ export class AdminService {
   async analytics(actorId: string, requestedDays = 30) {
     await this.ensure(actorId);
     const days = Number.isSafeInteger(requestedDays) ? Math.min(Math.max(requestedDays, 7), 90) : 30;
+    const periodStart = new Date();
+    periodStart.setUTCHours(0, 0, 0, 0);
+    periodStart.setUTCDate(periodStart.getUTCDate() - days + 1);
     const [daily, usersByRole, jobsByStatus, paymentsByStatus, escrowsByStatus, disputesByStatus, volumeByCurrency] = await Promise.all([
       this.prisma.$queryRaw<Array<{ day: Date; users: bigint; jobs: bigint; paidPayments: bigint }>>`
         WITH calendar AS (
@@ -279,18 +282,17 @@ export class AdminService {
       this.prisma.paymentIntent.groupBy({ by: ['status'], _count: { _all: true }, _sum: { amountCents: true } }),
       this.prisma.escrowTransaction.groupBy({ by: ['status'], _count: { _all: true }, _sum: { amountCents: true } }),
       this.prisma.dispute.groupBy({ by: ['status'], _count: { _all: true } }),
-      this.prisma.paymentIntent.groupBy({ by: ['currency'], where: { status: 'PAID' }, _count: { _all: true }, _sum: { amountCents: true } }),
+      this.prisma.paymentIntent.groupBy({ by: ['currency'], where: { status: 'PAID', updatedAt: { gte: periodStart } }, _count: { _all: true }, _sum: { amountCents: true } }),
     ]);
     const totalUsers = usersByRole.reduce((sum, row) => sum + row._count._all, 0);
     const totalJobs = jobsByStatus.reduce((sum, row) => sum + row._count._all, 0);
-    const paid = paymentsByStatus.find((row) => row.status === 'PAID');
     return {
       generatedAt: new Date().toISOString(),
       periodDays: days,
       summary: {
         totalUsers,
         totalJobs,
-        paidPayments: paid?._count._all ?? 0,
+        paidPayments: daily.reduce((sum, row) => sum + Number(row.paidPayments), 0),
         pendingVerifications: await this.prisma.verification.count({ where: { status: 'PENDING_REVIEW' } }),
         openDisputes: await this.prisma.dispute.count({ where: { status: 'OPEN' } }),
       },
