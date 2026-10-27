@@ -50,6 +50,7 @@ jobs:
       - run: npm ci
       - run: npx prisma validate
       - run: npm run build
+      - run: npm run lint
       - run: npx prisma migrate deploy
       - run: npm test
       - run: node --check scripts/performance-smoke.mjs
@@ -72,4 +73,6 @@ jobs:
       # react-native 0.86 vs reanimated 4.1 peer range (see AGENTS.md)
       - run: npm ci --legacy-peer-deps
       - run: npm run typecheck
+      - run: npm run lint
       - run: npm run check:routes
+      - run: npx expo export --platform ios --platform android --output-dir /tmp/hauspro-mobile-export
