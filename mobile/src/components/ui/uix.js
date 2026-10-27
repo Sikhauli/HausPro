@@ -1,7 +1,7 @@
 // src/components/ui/index.js
 import React from 'react';
 import {
-  ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View,
+  ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useAppTheme } from '../../theme/ThemeProvider';
@@ -16,7 +16,7 @@ export const hexA = (hex, a) => {
 /* ---------- Screen ---------- */
 export function Screen({ children, scroll = false, padded = true, style, contentStyle }) {
   const { colors: C } = useAppTheme();
-  const Cmp = scroll ? require('react-native').ScrollView : View;
+  const Cmp = scroll ? ScrollView : View;
   return (
     <Cmp
       style={[styles.screen, { backgroundColor: C.bg }, style]}
