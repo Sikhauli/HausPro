@@ -132,7 +132,7 @@ describe('PayoutService release guard', () => {
     const prisma = { $transaction: jest.fn((callback: (client: any) => unknown) => callback(tx)) } as any;
     const service = new PayoutService(prisma, {} as any, {} as any, {} as any, {} as any, {} as any);
 
-    await expect(service.settleRefund('refund-1', 'paystack-refund-1')).resolves.toBeUndefined();
+    await expect((service as any).settleRefund('refund-1', 'paystack-refund-1')).resolves.toBeUndefined();
 
     expect(tx.escrowTransaction.updateMany).toHaveBeenCalledWith({
       where: { id: 'escrow-1', status: 'DISPUTED' },
