@@ -219,6 +219,23 @@ export const typedApi = {
     resendPhone: async () => unwrap(await apiFetch<{accepted:boolean}>('/verification/phone-otp/resend',{method:'POST'})),
     submit: async (skills:string[]) => unwrap(await apiFetch('/verification/submit',{method:'POST',body:JSON.stringify({skills})})),
     upload: async (kind:'ID'|'SELFIE',uri:string,side?:'front'|'back') => { const form=new FormData(); form.append('kind',kind); if (side) form.append('side',side); form.append('file',{uri,name:`${kind.toLowerCase()}.jpg`,type:'image/jpeg'} as any); return unwrap(await apiFetch('/verification/photo',{method:'POST',body:form})); },
+    verifyNow: async (input:{idNumber:string;frontUri:string;backUri:string;selfieUri:string}) => {
+      const form = new FormData();
+      form.append('idNumber', input.idNumber);
+      const items = [{field:'front',uri:input.frontUri,label:'id-front'},{field:'back',uri:input.backUri,label:'id-back'},{field:'selfie',uri:input.selfieUri,label:'selfie'}];
+      for (const item of items) {
+        const prepared = await prepareUploadImage(item.uri, 'image/jpeg');
+        if (Platform.OS === 'web') {
+          const response = await fetch(prepared.uri);
+          if (!response.ok) throw new Error('Could not read one of your photos. Please select it again.');
+          const blob = await response.blob();
+          form.append(item.field, new File([blob], `${item.label}.jpg`, {type:'image/jpeg'}));
+        } else {
+          form.append(item.field, {uri:prepared.uri,name:`${item.label}.jpg`,type:'image/jpeg'} as any);
+        }
+      }
+      return unwrap(await apiFetch<{provider:string;mode:string;documentStatus:string;faceMatchStatus:string;providerApproved:boolean;nextStep:string;message:string}>('/verification/verify-now',{method:'POST',body:form}));
+    },
   },
   portfolio: {
     mine: async () => unwrap(await apiFetch<ProPortfolio>('/portfolio/me')),
