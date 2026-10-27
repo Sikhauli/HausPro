@@ -207,7 +207,7 @@ model PortfolioItem {
 model PaymentIntent {
   id                String             @id @default(uuid())
   jobId             String             @unique
-  provider          String             @default("stitch")
+  provider          String             @default("paystack")
   providerReference String?
   amountCents       Int
   currency          String             @default("ZAR")
