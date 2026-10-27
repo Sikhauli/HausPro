@@ -18,4 +18,14 @@ describe('PayoutService release guard', () => {
     await service.scheduleEligiblePayouts();
     expect(prisma.escrowTransaction.findMany).not.toHaveBeenCalled();
   });
+
+  it('does not requeue ambiguous submissions while payout support is disabled', async () => {
+    const prisma = { payoutTransfer: { updateMany: jest.fn(), findMany: jest.fn() } } as any;
+    const config = { get: (key: string, fallback?: string) => key === 'PAYSTACK_PAYOUTS_ENABLED' ? 'false' : fallback } as any;
+    const service = new PayoutService(prisma, {} as any, {} as any, config, {} as any);
+    await service.processQueuedPayouts();
+    expect(prisma.payoutTransfer.updateMany).not.toHaveBeenCalled();
+    expect(prisma.payoutTransfer.findMany).not.toHaveBeenCalled();
+  });
+
 });
