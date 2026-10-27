@@ -111,4 +111,5 @@ describe('PayoutService release guard', () => {
     const aggregationSql = prisma.$queryRaw.mock.calls.slice(1).map((call: unknown[]) => String(call[0]?.toString?.() || call[0]));
     expect(aggregationSql.some((query: string) => query.includes('GROUP BY "journalId", "currency"') && query.includes('LIMIT 100'))).toBe(true);
   });
-\n});\n
+
+});
