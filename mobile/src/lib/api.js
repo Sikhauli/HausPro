@@ -20,6 +20,7 @@ export const API = {
     submit: async (payload) => ({ data: await typedApi.verification.submit(payload.skills || []) }),
     getMine: async () => ({ data: await typedApi.verification.me() }),
     uploadPhoto: async ({ kind, uri, side }) => ({ data: await typedApi.verification.upload(kind === 'id' ? 'ID' : 'SELFIE', uri, side) }),
+    verifyNow: async (payload) => ({ data: await typedApi.verification.verifyNow(payload) }),
   },
   jobs: {
     list: async ({ 
