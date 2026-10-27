@@ -66,6 +66,37 @@ describe('PaystackService', () => {
     expect(String((request?.headers as Record<string, string>).authorization)).toBe('Bearer sk_test_example');
   });
 
+  it('creates a Paystack refund in minor units and records a reconciliation nonce', async () => {
+    const fetchSpy = jest.spyOn(global, 'fetch').mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ status: true, data: { id: 123456, status: 'pending' } }),
+    } as Response);
+    const service = new PaystackService(config({
+      PAYSTACK_MODE: 'test', PAYSTACK_SECRET_KEY: 'sk_test_example', NODE_ENV: 'test',
+    }));
+    const result = await service.createRefund({
+      transactionReference: 'hauspro-attempt-1', amountCents: 12500, currency: 'ZAR',
+      nonce: 'hauspro-refund-dispute-attempt-1', reason: 'Dispute resolution',
+    });
+    expect(result).toEqual({ providerReference: '123456', status: 'pending' });
+    expect(fetchSpy).toHaveBeenCalledWith('https://api.paystack.co/refund', expect.objectContaining({ method: 'POST' }));
+    expect(JSON.parse(String(fetchSpy.mock.calls[0][1]?.body))).toMatchObject({
+      transaction: 'hauspro-attempt-1', amount: 12500, currency: 'ZAR',
+      merchant_note: 'HausPro refund hauspro-refund-dispute-attempt-1',
+    });
+  });
+
+  it('does not create refunds in mock mode', async () => {
+    const fetchSpy = jest.spyOn(global, 'fetch');
+    const service = new PaystackService(config({ PAYSTACK_MODE: 'mock' }));
+    await expect(service.createRefund({
+      transactionReference: 'payment-ref', amountCents: 5000, currency: 'ZAR',
+      nonce: 'refund-nonce', reason: 'Approved dispute',
+    })).rejects.toBeInstanceOf(ServiceUnavailableException);
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
   it('verifies webhook signatures against the exact raw body', () => {
     const secret = 'sk_test_webhook-secret';
     const service = new PaystackService(config({ PAYSTACK_MODE: 'test', PAYSTACK_SECRET_KEY: secret }));

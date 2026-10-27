@@ -5,6 +5,7 @@ import type { Request } from 'express';
 import { createHmac } from 'crypto';
 import { PaymentsService } from './payments.service';
 import { PaystackService } from './paystack.service';
+import { PayoutService } from './payout.service';
 
 type PaystackWebhook = {
   event?: string;
@@ -13,6 +14,11 @@ type PaystackWebhook = {
     status?: string;
     amount?: number;
     currency?: string;
+    id?: number | string;
+    refund_reference?: string | null;
+    transaction_reference?: string;
+    transaction?: { reference?: string } | number | string;
+    reason?: string;
   };
 };
 
@@ -22,6 +28,7 @@ export class PaymentsWebhookController {
     private readonly payments: PaymentsService,
     private readonly paystack: PaystackService,
     private readonly config: ConfigService,
+    private readonly payouts: PayoutService,
   ) {}
 
   @Post('paystack')
@@ -45,6 +52,28 @@ export class PaymentsWebhookController {
     const reference = String(payload.data?.reference || '');
     if (!eventType || !reference || reference.length > 100) {
       throw new BadRequestException('Paystack webhook is missing event type or transaction reference');
+    }
+
+    const refundEvents: Record<string, string> = {
+      'refund.pending': 'pending',
+      'refund.processing': 'processing',
+      'refund.processed': 'processed',
+      'refund.failed': 'failed',
+      'refund.needs-attention': 'needs-attention',
+    };
+    if (refundEvents[eventType]) {
+      const transactionReference = String(payload.data?.transaction_reference ||
+        (typeof payload.data?.transaction === 'object' ? payload.data.transaction?.reference : '') || '');
+      const refundReference = payload.data?.refund_reference || payload.data?.id;
+      if (!transactionReference && !refundReference) {
+        throw new BadRequestException('Paystack refund webhook is missing transaction or refund reference');
+      }
+      return this.payouts.handleProviderRefund({
+        ...(refundReference !== undefined && refundReference !== null ? { providerReference: String(refundReference) } : {}),
+        ...(transactionReference ? { transactionReference } : {}),
+        status: refundEvents[eventType],
+        reason: payload.data?.reason,
+      });
     }
 
     if (!['charge.success', 'charge.failed'].includes(eventType)) {

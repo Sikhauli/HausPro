@@ -6,6 +6,7 @@ import { randomUUID } from 'crypto';
 import { BankService } from '../bank/bank.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { StitchService } from './stitch.service';
+import { PaystackService } from './paystack.service';
 import { DeliveryService } from '../delivery/delivery.service';
 
 const RESTORABLE_ESCROW_STATUSES: EscrowStatus[] = [
@@ -17,7 +18,7 @@ const RESTORABLE_ESCROW_STATUSES: EscrowStatus[] = [
 @Injectable()
 export class PayoutService {
   private readonly logger = new Logger(PayoutService.name);
-  constructor(private readonly prisma: PrismaService, private readonly bank: BankService, private readonly stitch: StitchService, private readonly config: ConfigService, private readonly delivery: DeliveryService) {}
+  constructor(private readonly prisma: PrismaService, private readonly bank: BankService, private readonly stitch: StitchService, private readonly config: ConfigService, private readonly delivery: DeliveryService, private readonly paystack: PaystackService) {}
 
   private payoutAmounts(grossCents: number) {
     const basisPoints = this.config.get<number>('PLATFORM_FEE_BPS', 0);
@@ -429,25 +430,40 @@ export class PayoutService {
     const escrow = dispute?.job.escrow;
     const payment = escrow?.paymentIntent;
     if (!dispute || !escrow || !payment || dispute.status !== 'UNDER_REVIEW' || escrow.status !== EscrowStatus.DISPUTED) throw new BadRequestException('Dispute must be under review with unsettled disputed escrow');
-    if (this.config.get<string>('PAYSTACK_PAYOUTS_ENABLED') !== 'true' || payment.provider !== 'stitch' || !payment.providerReference || payment.status !== 'PAID') throw new BadRequestException('A real, provider-confirmed Stitch payment is required before refunding');
+    if (this.config.get<string>('PAYSTACK_MODE', 'mock') === 'mock' || payment.provider !== 'paystack' || !payment.providerReference || payment.status !== 'PAID') throw new BadRequestException('A provider-confirmed Paystack payment is required before refunding');
     const existingPayout = await this.prisma.payoutTransfer.findUnique({ where: { escrowId: escrow.id } });
     if (existingPayout && !['FAILED', 'BLOCKED_CONFIG'].includes(existingPayout.status)) throw new BadRequestException('A payout is not in a confirmed-failure state; reconcile it before issuing a refund');
     if (!(await this.requireSecondApproval(actorId, dispute, escrow.amountCents, 'REFUND'))) return { accepted: false, requiresSecondApproval: true, message: 'First approval recorded. A different administrator must approve this refund.' };
     let refund = await this.prisma.refundTransfer.findUnique({ where: { disputeId: dispute.id } });
     const nonce = `hauspro-refund-${dispute.id}-${randomUUID()}`;
+    if (refund && refund.provider !== 'paystack') {
+      throw new BadRequestException('This dispute has a legacy non-Paystack refund record; reconcile it manually before proceeding');
+    }
     if (refund) {
       if (refund.status !== 'FAILED') throw new BadRequestException(`A refund request already exists (${refund.status}); reconcile it before attempting another refund`);
-      refund = await this.prisma.refundTransfer.update({ where: { id: refund.id }, data: { nonce, providerReference: null, status: 'SUBMITTING', failureReason: null, settledAt: null } });
+      refund = await this.prisma.refundTransfer.update({ where: { id: refund.id }, data: { nonce, provider: 'paystack', providerReference: null, status: 'SUBMITTING', failureReason: null, settledAt: null } });
     } else {
-      refund = await this.prisma.refundTransfer.create({ data: { disputeId: dispute.id, escrowId: escrow.id, jobId: escrow.jobId, nonce, amountCents: escrow.amountCents, currency: escrow.currency, status: 'SUBMITTING' } });
+      refund = await this.prisma.refundTransfer.create({ data: { disputeId: dispute.id, escrowId: escrow.id, jobId: escrow.jobId, provider: 'paystack', nonce, amountCents: escrow.amountCents, currency: escrow.currency, status: 'SUBMITTING' } });
     }
     try {
-      const result = await this.stitch.createRefund({ paymentRequestId: payment.providerReference, amountCents: refund.amountCents, currency: refund.currency, nonce, reason: 'requested_by_user' });
-      await this.prisma.refundTransfer.update({ where: { id: refund.id }, data: { providerReference: result.providerReference, status: result.status === 'RefundCompleted' ? 'SETTLED' : 'SUBMITTED' } });
-      await this.prisma.auditEvent.create({ data: { userId: actorId, action: 'DISPUTE_REFUND_SUBMITTED', resourceType: 'Dispute', resourceId: dispute.id, metadata: { refundTransferId: refund.id, providerReference: result.providerReference, reason: reason.slice(0, 300) } } });
-      if (result.status === 'RefundCompleted') await this.settleRefund(refund.id, result.providerReference);
-      return { accepted: true, status: result.status, message: 'Refund request submitted; the dispute closes only after provider-confirmed settlement.' };
+      const result = await this.paystack.createRefund({
+        transactionReference: payment.providerReference,
+        amountCents: refund.amountCents,
+        currency: refund.currency,
+        nonce: refund.nonce,
+        reason,
+      });
+      const normalizedStatus = result.status.toLowerCase();
+      const persistedStatus = normalizedStatus === 'processed' ? 'SETTLED'
+        : normalizedStatus === 'failed' ? 'FAILED'
+        : normalizedStatus === 'needs-attention' ? 'NEEDS_REVIEW'
+        : 'SUBMITTED';
+      await this.prisma.refundTransfer.update({ where: { id: refund.id }, data: { providerReference: result.providerReference, status: persistedStatus, failureReason: normalizedStatus === 'needs-attention' ? 'Paystack requires additional refund attention' : null, ...(normalizedStatus === 'processed' ? { settledAt: new Date() } : {}) } });
+      await this.prisma.auditEvent.create({ data: { userId: actorId, action: 'DISPUTE_REFUND_SUBMITTED', resourceType: 'Dispute', resourceId: dispute.id, metadata: { refundTransferId: refund.id, providerReference: result.providerReference, providerStatus: normalizedStatus, reason: reason.slice(0, 300) } } });
+      if (normalizedStatus === 'processed') await this.settleRefund(refund.id, result.providerReference);
+      return { accepted: true, status: normalizedStatus, message: normalizedStatus === 'processed' ? 'Paystack confirmed the refund as processed.' : 'Refund request submitted; the dispute closes only after Paystack confirms processing.' };
     } catch (error) {
+      // A timeout can occur after Paystack accepts a refund. Keep it in review; never blindly resubmit.
       await this.prisma.refundTransfer.update({ where: { id: refund.id }, data: { status: 'NEEDS_REVIEW', failureReason: error instanceof Error ? error.message.slice(0, 400) : 'Provider response uncertain' } });
       throw error;
     }
@@ -455,40 +471,86 @@ export class PayoutService {
 
   @Cron('*/5 * * * *')
   async reconcileSubmittedRefunds() {
-    if (this.config.get<string>('PAYSTACK_PAYOUTS_ENABLED') !== 'true') return;
-    const stale = await this.prisma.refundTransfer.findMany({ where: { status: { in: ['SUBMITTED', 'PAUSED', 'NEEDS_REVIEW'] }, updatedAt: { lt: new Date(Date.now() - 60_000) } }, take: 25, orderBy: { updatedAt: 'asc' } });
+    if (this.config.get<string>('PAYSTACK_MODE', 'mock') === 'mock') return;
+    const stale = await this.prisma.refundTransfer.findMany({
+      where: { status: { in: ['SUBMITTED', 'PAUSED', 'NEEDS_REVIEW'] }, updatedAt: { lt: new Date(Date.now() - 60_000) }, provider: 'paystack' },
+      include: { escrow: { include: { paymentIntent: true } } },
+      take: 25,
+      orderBy: { updatedAt: 'asc' },
+    });
     for (const refund of stale) {
+      const transactionReference = refund.escrow.paymentIntent.providerReference;
+      if (!transactionReference) continue;
       try {
-        const result = await this.stitch.getRefundByNonce(refund.nonce);
-        if (result) await this.handleProviderRefund({ providerReference: result.providerReference, nonce: refund.nonce, status: result.status });
-      } catch { this.logger.warn(`refund reconciliation deferred refund=${refund.id}`); }
+        const providerRefunds = await this.paystack.listRefunds(transactionReference);
+        const match = providerRefunds.find((candidate) =>
+          (candidate.id !== undefined && String(candidate.id) === refund.providerReference) ||
+          (candidate.refund_reference && candidate.refund_reference === refund.providerReference) ||
+          (candidate.merchant_note || '').includes(refund.nonce),
+        );
+        if (!match) continue;
+        await this.handleProviderRefund({
+          providerReference: match.id !== undefined ? String(match.id) : match.refund_reference || undefined,
+          transactionReference,
+          nonce: refund.nonce,
+          status: String(match.status || 'pending').toLowerCase(),
+          reason: match.reason || undefined,
+        });
+      } catch {
+        this.logger.warn(`paystack.refund_reconciliation_deferred refund=${refund.id}`);
+      }
     }
   }
 
-  async handleProviderRefund(event: { providerReference: string; nonce?: string; status: string; reason?: string }) {
-    const refund = await this.prisma.refundTransfer.findFirst({ where: { OR: [{ providerReference: event.providerReference }, ...(event.nonce ? [{ nonce: event.nonce }] : [])] } });
+  async handleProviderRefund(event: { providerReference?: string; transactionReference?: string; nonce?: string; status: string; reason?: string }) {
+    const providerReference = event.providerReference?.trim() || undefined;
+    const directFilters: Prisma.RefundTransferWhereInput[] = [];
+    if (providerReference) directFilters.push({ providerReference });
+    if (event.nonce) directFilters.push({ nonce: event.nonce });
+    let refund = directFilters.length ? await this.prisma.refundTransfer.findFirst({ where: { OR: directFilters } }) : null;
+
+    // Paystack pending events can omit refund_reference. Match the latest active
+    // refund for the original, provider-verified transaction in that case.
+    if (!refund && event.transactionReference) {
+      refund = await this.prisma.refundTransfer.findFirst({
+        where: {
+          provider: 'paystack',
+          status: { in: ['SUBMITTING', 'SUBMITTED', 'PAUSED', 'NEEDS_REVIEW', 'FAILED'] },
+          escrow: { is: { paymentIntent: { is: { providerReference: event.transactionReference } } } },
+        },
+        orderBy: { createdAt: 'desc' },
+      });
+    }
     if (!refund) return { received: true, ignored: true };
-    if (refund.status === 'SETTLED' && event.status !== 'RefundCompleted') return { received: true, ignored: true };
-    if (refund.status === 'FAILED' && event.status === 'RefundCompleted') {
+
+    const rawStatus = event.status.toLowerCase().replace(/^refund\./, '');
+    const status = ({ refundcompleted: 'processed', refunderror: 'failed', refundpending: 'pending', refundsubmitted: 'pending', refundpaused: 'needs-attention' } as Record<string, string>)[rawStatus] || rawStatus;
+    if (refund.status === 'SETTLED' && status !== 'processed') return { received: true, ignored: true };
+    if (refund.status === 'FAILED' && status === 'processed') {
       await this.prisma.$transaction(async (tx) => {
-        await tx.refundTransfer.update({ where: { id: refund.id }, data: { providerReference: event.providerReference, status: 'NEEDS_REVIEW', failureReason: 'Provider reported completion after a previously final error state' } });
-        await tx.auditEvent.create({ data: { action: 'CONTRADICTORY_REFUND_PROVIDER_STATUS', resourceType: 'RefundTransfer', resourceId: refund.id, metadata: { providerReference: event.providerReference, nonce: event.nonce || null } } });
+        await tx.refundTransfer.update({ where: { id: refund!.id }, data: { ...(providerReference ? { providerReference } : {}), status: 'NEEDS_REVIEW', failureReason: 'Paystack reported processing after a previously failed refund' } });
+        await tx.auditEvent.create({ data: { action: 'CONTRADICTORY_REFUND_PROVIDER_STATUS', resourceType: 'RefundTransfer', resourceId: refund!.id, metadata: { providerReference: providerReference || null, transactionReference: event.transactionReference || null, nonce: event.nonce || null } } });
       });
       return { received: true, needsReview: true };
     }
-    if (refund.status === 'FAILED' && event.status !== 'RefundError') return { received: true, ignored: true };
-    if (event.status === 'RefundCompleted') {
-      await this.prisma.refundTransfer.update({ where: { id: refund.id }, data: { providerReference: event.providerReference, status: 'SETTLED', settledAt: new Date(), failureReason: null } });
+
+    if (status === 'processed') {
+      await this.prisma.refundTransfer.update({ where: { id: refund.id }, data: { ...(providerReference ? { providerReference } : {}), status: 'SETTLED', settledAt: new Date(), failureReason: null } });
       try {
-        await this.settleRefund(refund.id, event.providerReference);
+        await this.settleRefund(refund.id, providerReference || refund.providerReference || 'paystack-confirmed');
       } catch (error) {
         await this.prisma.refundTransfer.update({ where: { id: refund.id }, data: { status: 'NEEDS_REVIEW', failureReason: error instanceof Error ? error.message.slice(0, 400) : 'Refund settlement requires finance review' } });
-        await this.prisma.auditEvent.create({ data: { action: 'REFUND_SETTLEMENT_REQUIRES_REVIEW', resourceType: 'RefundTransfer', resourceId: refund.id, metadata: { providerReference: event.providerReference, reason: error instanceof Error ? error.message.slice(0, 300) : 'Unknown settlement error' } } });
+        await this.prisma.auditEvent.create({ data: { action: 'REFUND_SETTLEMENT_REQUIRES_REVIEW', resourceType: 'RefundTransfer', resourceId: refund.id, metadata: { providerReference: providerReference || null, reason: error instanceof Error ? error.message.slice(0, 300) : 'Unknown settlement error' } } });
         return { received: true, needsReview: true };
       }
-    } else if (['RefundError', 'RefundPaused', 'RefundPending', 'RefundSubmitted'].includes(event.status)) {
-      const status = event.status === 'RefundPaused' ? 'PAUSED' : event.status === 'RefundError' ? 'FAILED' : 'SUBMITTED';
-      await this.prisma.refundTransfer.update({ where: { id: refund.id }, data: { providerReference: event.providerReference, status, failureReason: event.reason?.slice(0, 400) || (status === 'FAILED' ? event.status : null) } });
+    } else if (status === 'failed') {
+      await this.prisma.refundTransfer.update({ where: { id: refund.id }, data: { ...(providerReference ? { providerReference } : {}), status: 'FAILED', failureReason: event.reason?.slice(0, 400) || 'Paystack refund failed', settledAt: null } });
+    } else if (status === 'needs-attention') {
+      await this.prisma.refundTransfer.update({ where: { id: refund.id }, data: { ...(providerReference ? { providerReference } : {}), status: 'NEEDS_REVIEW', failureReason: event.reason?.slice(0, 400) || 'Paystack requires additional refund information' } });
+    } else if (['pending', 'processing'].includes(status)) {
+      await this.prisma.refundTransfer.update({ where: { id: refund.id }, data: { ...(providerReference ? { providerReference } : {}), status: 'SUBMITTED', failureReason: null } });
+    } else {
+      return { received: true, ignored: true };
     }
     return { received: true, processed: true };
   }

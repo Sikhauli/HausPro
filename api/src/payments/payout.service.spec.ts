@@ -14,7 +14,7 @@ describe('PayoutService release guard', () => {
         return fallback;
       },
     } as any;
-    const service = new PayoutService(prisma, {} as any, {} as any, config, {} as any);
+    const service = new PayoutService(prisma, {} as any, {} as any, config, {} as any, {} as any);
     await service.scheduleEligiblePayouts();
     expect(prisma.escrowTransaction.findMany).not.toHaveBeenCalled();
   });

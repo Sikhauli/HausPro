@@ -18,6 +18,18 @@ export type PaystackTransaction = {
   paid_at?: string | null;
 };
 
+export type PaystackRefund = {
+  id?: number | string;
+  status?: string;
+  transaction_reference?: string;
+  refund_reference?: string | null;
+  transaction?: { reference?: string } | number | string;
+  amount?: number;
+  currency?: string;
+  merchant_note?: string | null;
+  reason?: string | null;
+};
+
 @Injectable()
 export class PaystackService {
   private readonly logger = new Logger(PaystackService.name);
@@ -128,6 +140,58 @@ export class PaystackService {
       throw new ServiceUnavailableException('Paystack returned an invalid checkout response');
     }
     return { providerReference: data.reference, checkoutUrl: data.authorization_url, mode: this.mode };
+  }
+
+  async createRefund(input: {
+    transactionReference: string;
+    amountCents: number;
+    currency: string;
+    nonce: string;
+    reason: string;
+  }): Promise<{ providerReference: string; status: string }> {
+    if (this.mode === 'mock') {
+      throw new ServiceUnavailableException('Paystack refunds are unavailable in mock mode');
+    }
+    if (!input.transactionReference || input.transactionReference.length > 100) {
+      throw new ServiceUnavailableException('A verified Paystack transaction reference is required for refunds');
+    }
+    if (!Number.isSafeInteger(input.amountCents) || input.amountCents < 1) {
+      throw new ServiceUnavailableException('Refund amount must be a positive integer in the currency minor unit');
+    }
+    if (input.currency.toUpperCase() !== 'ZAR') {
+      throw new ServiceUnavailableException('Haus Pro Paystack refunds currently support ZAR only');
+    }
+    // Persist SUBMITTING before this call. Ambiguous timeouts are reconciled, never blindly retried.
+    const data = await this.request<PaystackRefund>('/refund', {
+      method: 'POST',
+      body: JSON.stringify({
+        transaction: input.transactionReference,
+        amount: input.amountCents,
+        currency: input.currency.toUpperCase(),
+        customer_note: input.reason.slice(0, 500),
+        merchant_note: `HausPro refund ${input.nonce}`.slice(0, 500),
+      }),
+    });
+    const providerReference = data.id !== undefined && data.id !== null
+      ? String(data.id)
+      : String(data.refund_reference || '');
+    const status = String(data.status || '').toLowerCase();
+    if (!providerReference || !['pending', 'processing', 'processed', 'failed', 'needs-attention'].includes(status)) {
+      throw new ServiceUnavailableException('Paystack returned an incomplete refund response; reconciliation is required');
+    }
+    return { providerReference, status };
+  }
+
+  async listRefunds(transactionReference: string): Promise<PaystackRefund[]> {
+    if (this.mode === 'mock' || !transactionReference) return [];
+    const verified = await this.verifyTransaction(transactionReference);
+    const transactionId = verified?.id;
+    const selector = transactionId !== undefined ? String(transactionId) : transactionReference;
+    const data = await this.request<PaystackRefund[]>(
+      `/refund?transaction=${encodeURIComponent(selector)}&perPage=50&page=1`,
+      { method: 'GET' },
+    );
+    return Array.isArray(data) ? data : [];
   }
 
   async verifyTransaction(reference: string): Promise<PaystackTransaction | null> {

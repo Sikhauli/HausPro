@@ -573,7 +573,7 @@ model RefundTransfer {
   disputeId         String   @unique
   escrowId          String
   jobId             String
-  provider          String   @default("stitch")
+  provider          String   @default("paystack")
   providerReference String?  @unique
   nonce             String   @unique
   amountCents       Int
