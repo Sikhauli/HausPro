@@ -86,6 +86,7 @@ import { PortfolioModule } from './portfolio/portfolio.module';
         ESCROW_AUTO_RELEASE_HOURS: Joi.number().integer().min(24).max(720).default(72),
         ESCROW_PROOF_REVIEW_HOURS: Joi.number().integer().min(24).max(168).default(48),
         UNPAID_ACCEPTED_JOB_EXPIRY_HOURS: Joi.number().integer().min(1).max(168).default(24),
+        VERIFICATION_ASSET_RETENTION_DAYS: Joi.number().integer().min(30).max(3650).default(365),
         S3_BUCKET: Joi.string().empty('').when('NODE_ENV', { is: 'production', then: Joi.required(), otherwise: Joi.optional() }),
         S3_ENDPOINT: Joi.string().empty('').uri().optional(),
         S3_FORCE_PATH_STYLE: Joi.boolean().default(false),
