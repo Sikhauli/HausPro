@@ -11,7 +11,9 @@ function resolveApiUrl() {
     if (!configuredUrl.startsWith('https://') || /localhost|127\.0\.0\.1|0\.0\.0\.0/i.test(configuredUrl)) {
       throw new Error('Production EXPO_PUBLIC_API_URL must use HTTPS and cannot point to localhost.');
     }
-    return configuredUrl.replace(/\/$/, '');
+    const normalizedUrl = configuredUrl.replace(/\/+$/, '');
+    if (!normalizedUrl.endsWith('/api')) throw new Error('Production EXPO_PUBLIC_API_URL must include the /api prefix.');
+    return normalizedUrl;
   }
 
   if (configuredUrl) return configuredUrl.replace(/\/$/, '');
