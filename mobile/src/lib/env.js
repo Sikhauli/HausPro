@@ -1,38 +1,34 @@
 import Constants from 'expo-constants';
 import { Platform } from 'react-native';
 
+const runtimeEnvironment = (process.env.EXPO_PUBLIC_ENV || 'development').trim().toLowerCase();
+
 function resolveApiUrl() {
-  // 1. Explicit override always wins (mobile/.env)
-  if (process.env.EXPO_PUBLIC_API_URL) {
-    return process.env.EXPO_PUBLIC_API_URL;
+  const configuredUrl = process.env.EXPO_PUBLIC_API_URL?.trim();
+
+  if (runtimeEnvironment === 'production') {
+    if (!configuredUrl) throw new Error('Set EXPO_PUBLIC_API_URL before building the production app.');
+    if (!configuredUrl.startsWith('https://') || /localhost|127\.0\.0\.1|0\.0\.0\.0/i.test(configuredUrl)) {
+      throw new Error('Production EXPO_PUBLIC_API_URL must use HTTPS and cannot point to localhost.');
+    }
+    return configuredUrl.replace(/\/$/, '');
   }
 
-  // On web, the browser runs on the same machine as the API.
-  // Use localhost — same origin, no CORS preflight for the network path.
-  if (Platform.OS === 'web') {
-    return 'http://localhost:3000/api';
-  }
+  if (configuredUrl) return configuredUrl.replace(/\/$/, '');
+  if (Platform.OS === 'web') return 'http://localhost:3000/api';
 
-  // On native, derive the API host from Metro's packager host.
-  // This is the Mac's LAN IP as seen by the phone.
-  const hostUri =
-    Constants.expoConfig?.hostUri ||
-    Constants.expoGoConfig?.debuggerHost ||
-    '';
+  const hostUri = Constants.expoConfig?.hostUri || Constants.expoGoConfig?.debuggerHost || '';
   const host = hostUri.split(':')[0];
   if (host) return `http://${host}:3000/api`;
 
-  // Fallback when Metro host isn't available
-  return Platform.OS === 'android'
-    ? 'https://hauspro.onrender.com/api'
-    : 'http://localhost:3000/api';
+  return 'http://localhost:3000/api';
 }
 
 export const ENV = {
   apiUrl: resolveApiUrl(),
   supabaseUrl: process.env.EXPO_PUBLIC_SUPABASE_URL,
   supabaseAnonKey: process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY,
-  env: process.env.EXPO_PUBLIC_ENV || 'development',
+  env: runtimeEnvironment,
 };
 
 export function assertEnv() {
