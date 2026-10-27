@@ -83,6 +83,7 @@ export default function ProHome() {
           <View style={styles.headerActions}>
             <HeaderIconButton C={C} icon="search-outline" onPress={() => r.push('/search')} />
             <HeaderIconButton C={C} icon="notifications-outline" onPress={() => r.push('/notifications')} dot />
+            <HeaderIconButton C={C} icon="person-outline" onPress={() => r.push('/settings')} />
           </View>
         }
       />
