@@ -15,7 +15,7 @@ describe('Paystack webhook controller', () => {
     }),
   };
   const payments = { handleProviderWebhook: jest.fn().mockResolvedValue({ received: true, processed: true }) };
-  const payouts = { handleProviderRefund: jest.fn().mockResolvedValue({ received: true, processed: true }) };
+  const payouts = { handleProviderRefund: jest.fn().mockResolvedValue({ received: true, processed: true }), handleProviderDisbursement: jest.fn().mockResolvedValue({ received: true, processed: true }) };
   const controller = new PaymentsWebhookController(payments as any, paystack as any, config, payouts as any);
 
   beforeEach(() => {
@@ -70,9 +70,18 @@ describe('Paystack webhook controller', () => {
       transactionReference: 'hauspro-attempt-1',
       status: 'processed',
       reason: undefined,
+      amountCents: 12500,
+      currency: 'ZAR',
     });
     expect(result).toEqual({ received: true, processed: true });
     expect(payments.handleProviderWebhook).not.toHaveBeenCalled();
+  });
+
+  it('routes signed Paystack transfer events with amount and currency to the payout state machine', async () => {
+    const rawBody = Buffer.from(JSON.stringify({ event: 'transfer.success', data: { status: 'success', reference: 'hp_0123456789abcdef0123456789abcdef', amount: '12500', currency: 'ZAR' } }));
+    const result = await controller.receive({ rawBody } as any, 'signature');
+    expect(payouts.handleProviderDisbursement).toHaveBeenCalledWith({ provider: 'paystack', providerReference: 'hp_0123456789abcdef0123456789abcdef', status: 'DisbursementCompleted', reason: undefined, amountCents: 12500, currency: 'ZAR' });
+    expect(result).toEqual({ received: true, processed: true });
   });
 
   it('rejects a successful webhook when amount or currency differs from Paystack verification', async () => {

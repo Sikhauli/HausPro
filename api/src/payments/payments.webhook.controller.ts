@@ -70,6 +70,8 @@ export class PaymentsWebhookController {
         ...(transactionReference ? { transactionReference } : {}),
         status: refundEvents[eventType],
         reason: payload.data?.reason,
+        amountCents: payload.data?.amount === undefined ? undefined : Number(payload.data.amount),
+        currency: payload.data?.currency,
       });
     }
 
@@ -78,7 +80,11 @@ export class PaymentsWebhookController {
       if (!reference || reference.length > 100) throw new BadRequestException('Paystack transfer webhook is missing a reference');
       const status = eventType === 'transfer.success' ? 'DisbursementCompleted'
         : eventType === 'transfer.reversed' ? 'DisbursementReversed' : 'DisbursementError';
-      return this.payouts.handleProviderDisbursement({ providerReference: reference, status, reason: payload.data?.reason });
+      return this.payouts.handleProviderDisbursement({
+        provider: 'paystack', providerReference: reference, status, reason: payload.data?.reason,
+        amountCents: payload.data?.amount === undefined ? undefined : Number(payload.data.amount),
+        currency: payload.data?.currency,
+      });
     }
 
     if (!['charge.success', 'charge.failed'].includes(eventType)) {

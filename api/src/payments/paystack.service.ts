@@ -148,7 +148,7 @@ export class PaystackService {
     currency: string;
     nonce: string;
     reason: string;
-  }): Promise<{ providerReference: string; status: string }> {
+  }): Promise<{ providerReference: string; status: string; amountCents: number; currency: string }> {
     if (this.mode === 'mock') {
       throw new ServiceUnavailableException('Paystack refunds are unavailable in mock mode');
     }
@@ -176,10 +176,15 @@ export class PaystackService {
       ? String(data.id)
       : String(data.refund_reference || '');
     const status = String(data.status || '').toLowerCase();
+    const amountCents = Number(data.amount);
+    const currency = String(data.currency || '').toUpperCase();
     if (!providerReference || !['pending', 'processing', 'processed', 'failed', 'needs-attention'].includes(status)) {
       throw new ServiceUnavailableException('Paystack returned an incomplete refund response; reconciliation is required');
     }
-    return { providerReference, status };
+    if (!Number.isSafeInteger(amountCents) || amountCents !== input.amountCents || currency !== input.currency.toUpperCase()) {
+      throw new ServiceUnavailableException('Paystack refund response amount/currency mismatch; finance reconciliation is required');
+    }
+    return { providerReference, status, amountCents, currency };
   }
 
   async listRefunds(transactionReference: string): Promise<PaystackRefund[]> {

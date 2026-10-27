@@ -203,7 +203,7 @@ export class PayoutService {
       }
       try {
         const result = await this.paystack.initiateTransfer({ nonce: transfer.nonce, amountCents: transfer.amountCents, currency: transfer.currency, recipientCode: account.paystackRecipientCode, reason: `HausPro payout ${transfer.jobId}` });
-        await this.handleProviderDisbursement({ providerReference: result.providerReference, nonce: transfer.nonce, status: this.mapPaystackTransferStatus(result.status) });
+        await this.handleProviderDisbursement({ provider: 'paystack', providerReference: result.providerReference, nonce: transfer.nonce, status: this.mapPaystackTransferStatus(result.status), amountCents: transfer.amountCents, currency: transfer.currency });
       } catch (error) {
         try {
           const existing = await this.paystack.verifyTransfer(providerReference);
@@ -213,7 +213,7 @@ export class PayoutService {
               await this.prisma.auditEvent.create({ data: { action: 'PAYSTACK_TRANSFER_MISMATCH', resourceType: 'PayoutTransfer', resourceId: transfer.id, metadata: { providerReference, expectedAmountCents: transfer.amountCents, actualAmountCents: existing.amount ?? null, expectedCurrency: transfer.currency, actualCurrency: existing.currency ?? null } } });
               continue;
             }
-            await this.handleProviderDisbursement({ providerReference, nonce: transfer.nonce, status: this.mapPaystackTransferStatus(String(existing.status || 'pending')) });
+            await this.handleProviderDisbursement({ provider: 'paystack', providerReference, nonce: transfer.nonce, status: this.mapPaystackTransferStatus(String(existing.status || 'pending')), amountCents: existing.amount, currency: existing.currency });
             continue;
           }
         } catch {
@@ -292,7 +292,7 @@ export class PayoutService {
           await this.prisma.auditEvent.create({ data: { action: 'PAYSTACK_TRANSFER_RECONCILIATION_MISMATCH', resourceType: 'PayoutTransfer', resourceId: transfer.id, metadata: { providerReference: reference, expectedAmountCents: transfer.amountCents, actualAmountCents: result.amount ?? null, expectedCurrency: transfer.currency, actualCurrency: result.currency ?? null } } });
           continue;
         }
-        await this.handleProviderDisbursement({ providerReference: reference, nonce: transfer.nonce, status: this.mapPaystackTransferStatus(String(result.status || 'pending')) });
+        await this.handleProviderDisbursement({ provider: 'paystack', providerReference: reference, nonce: transfer.nonce, status: this.mapPaystackTransferStatus(String(result.status || 'pending')), amountCents: result.amount, currency: result.currency });
       } catch {
         this.logger.warn(`paystack.payout_reconciliation_deferred transfer=${transfer.id}`);
       }
@@ -312,9 +312,17 @@ export class PayoutService {
     }
   }
 
-  async handleProviderDisbursement(event: { providerReference: string; nonce?: string; status: string; reason?: string }) {
+  async handleProviderDisbursement(event: { providerReference: string; nonce?: string; status: string; reason?: string; provider?: 'paystack' | 'legacy'; amountCents?: number; currency?: string }) {
     const transfer = await this.prisma.payoutTransfer.findFirst({ where: { OR: [{ providerReference: event.providerReference }, ...(event.nonce ? [{ nonce: event.nonce }] : [])] } });
     if (!transfer) return { received: true, ignored: true };
+    if (event.provider === 'paystack' && (event.amountCents !== transfer.amountCents || String(event.currency || '').toUpperCase() !== transfer.currency)) {
+      await this.prisma.payoutTransfer.update({ where: { id: transfer.id }, data: { status: 'SETTLED_REVIEW', failureReason: 'Paystack payout webhook amount/currency missing or mismatched' } });
+      await this.prisma.auditEvent.create({ data: { action: 'PAYSTACK_PAYOUT_WEBHOOK_MISMATCH', resourceType: 'PayoutTransfer', resourceId: transfer.id, metadata: {
+        providerReference: event.providerReference, expectedAmountCents: transfer.amountCents, actualAmountCents: event.amountCents ?? null,
+        expectedCurrency: transfer.currency, actualCurrency: event.currency ?? null,
+      } } });
+      return { received: true, needsReview: true };
+    }
     if (transfer.status === 'REVERSED' && event.status !== 'DisbursementReversed') return { received: true, ignored: true };
     if (['FAILED', 'BLOCKED_CONFIG', 'SUPERSEDED'].includes(transfer.status) && event.status === 'DisbursementCompleted') {
       await this.prisma.$transaction(async (tx) => {
@@ -544,6 +552,8 @@ export class PayoutService {
           nonce: refund.nonce,
           status: String(match.status || 'pending').toLowerCase(),
           reason: match.reason || undefined,
+          amountCents: match.amount,
+          currency: match.currency,
         });
       } catch {
         this.logger.warn(`paystack.refund_reconciliation_deferred refund=${refund.id}`);
@@ -551,7 +561,7 @@ export class PayoutService {
     }
   }
 
-  async handleProviderRefund(event: { providerReference?: string; transactionReference?: string; nonce?: string; status: string; reason?: string }) {
+  async handleProviderRefund(event: { providerReference?: string; transactionReference?: string; nonce?: string; status: string; reason?: string; amountCents?: number; currency?: string }) {
     const providerReference = event.providerReference?.trim() || undefined;
     const directFilters: Prisma.RefundTransferWhereInput[] = [];
     if (providerReference) directFilters.push({ providerReference });
@@ -574,6 +584,14 @@ export class PayoutService {
 
     const rawStatus = event.status.toLowerCase().replace(/^refund\./, '');
     const status = ({ refundcompleted: 'processed', refunderror: 'failed', refundpending: 'pending', refundsubmitted: 'pending', refundpaused: 'needs-attention' } as Record<string, string>)[rawStatus] || rawStatus;
+    if (status === 'processed' && (event.amountCents !== refund.amountCents || String(event.currency || '').toUpperCase() !== refund.currency)) {
+      await this.prisma.refundTransfer.update({ where: { id: refund.id }, data: { status: 'NEEDS_REVIEW', failureReason: 'Paystack refund webhook amount/currency missing or mismatched' } });
+      await this.prisma.auditEvent.create({ data: { action: 'PAYSTACK_REFUND_WEBHOOK_MISMATCH', resourceType: 'RefundTransfer', resourceId: refund.id, metadata: {
+        providerReference: providerReference || null, expectedAmountCents: refund.amountCents, actualAmountCents: event.amountCents ?? null,
+        expectedCurrency: refund.currency, actualCurrency: event.currency ?? null,
+      } } });
+      return { received: true, needsReview: true };
+    }
     if (refund.status === 'SETTLED' && status !== 'processed') return { received: true, ignored: true };
     if (refund.status === 'FAILED' && status === 'processed') {
       await this.prisma.$transaction(async (tx) => {

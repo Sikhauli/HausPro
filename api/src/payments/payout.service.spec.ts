@@ -60,6 +60,24 @@ describe('PayoutService release guard', () => {
     expect(prisma.payoutTransfer.updateMany).toHaveBeenCalledWith({ where: { id: transfer.id, status: 'SUBMITTING', providerReference: transfer.providerReference }, data: expect.objectContaining({ status: 'QUEUED', nextAttemptAt: expect.any(Date) }) });
   });
 
+  it('holds a Paystack payout webhook for finance review when amount/currency does not match', async () => {
+    const prisma = { payoutTransfer: { findFirst: jest.fn().mockResolvedValue({ id: 'payout-1', amountCents: 12500, currency: 'ZAR', status: 'SUBMITTED' }), update: jest.fn() }, auditEvent: { create: jest.fn() } } as any;
+    const service = new PayoutService(prisma, {} as any, {} as any, {} as any, {} as any, {} as any);
+    const result = await service.handleProviderDisbursement({ provider: 'paystack', providerReference: 'hp_123', status: 'DisbursementCompleted', amountCents: 10000, currency: 'ZAR' });
+    expect(result).toEqual({ received: true, needsReview: true });
+    expect(prisma.payoutTransfer.update).toHaveBeenCalledWith({ where: { id: 'payout-1' }, data: { status: 'SETTLED_REVIEW', failureReason: 'Paystack payout webhook amount/currency missing or mismatched' } });
+    expect(prisma.auditEvent.create).toHaveBeenCalled();
+  });
+
+  it('holds a processed refund webhook for finance review when amount/currency does not match', async () => {
+    const prisma = { refundTransfer: { findFirst: jest.fn().mockResolvedValue({ id: 'refund-1', amountCents: 12500, currency: 'ZAR', status: 'SUBMITTED' }), update: jest.fn() }, auditEvent: { create: jest.fn() } } as any;
+    const service = new PayoutService(prisma, {} as any, {} as any, {} as any, {} as any, {} as any);
+    const result = await service.handleProviderRefund({ providerReference: 'refund-ref-1', status: 'processed', amountCents: 10000, currency: 'ZAR' });
+    expect(result).toEqual({ received: true, needsReview: true });
+    expect(prisma.refundTransfer.update).toHaveBeenCalledWith({ where: { id: 'refund-1' }, data: { status: 'NEEDS_REVIEW', failureReason: 'Paystack refund webhook amount/currency missing or mismatched' } });
+    expect(prisma.auditEvent.create).toHaveBeenCalled();
+  });
+
   it('does not requeue ambiguous submissions while payout support is disabled', async () => {
     const prisma = { payoutTransfer: { updateMany: jest.fn(), findMany: jest.fn() }, $queryRaw: jest.fn().mockResolvedValue([{ ownerToken: 'test-owner' }]), $executeRaw: jest.fn().mockResolvedValue(1) } as any;
     const config = { get: (key: string, fallback?: string) => key === 'PAYSTACK_PAYOUTS_ENABLED' ? 'false' : fallback } as any;
