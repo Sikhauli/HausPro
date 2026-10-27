@@ -277,7 +277,7 @@ export class PayoutService {
     }
   }
 
-  async handleProviderDisbursement(event: { providerReference: string; nonce?: string; status: string; reason?: string })
+  async handleProviderDisbursement(event: { providerReference: string; nonce?: string; status: string; reason?: string }) {
     const transfer = await this.prisma.payoutTransfer.findFirst({ where: { OR: [{ providerReference: event.providerReference }, ...(event.nonce ? [{ nonce: event.nonce }] : [])] } });
     if (!transfer) return { received: true, ignored: true };
     if (transfer.status === 'REVERSED' && event.status !== 'DisbursementReversed') return { received: true, ignored: true };
