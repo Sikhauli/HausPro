@@ -161,7 +161,7 @@ export class PayoutService {
             action: 'PAYOUT_REQUEUED_AFTER_BANK_HOLD',
             resourceType: 'PayoutTransfer',
             resourceId: transfer.id,
-            metadata: { escrowId: escrow.id, bankHoldUntil: account.payoutHoldUntil.toISOString() },
+            metadata: { escrowId: escrow.id, bankHoldUntil: account.payoutHoldUntil?.toISOString() ?? null },
           },
         });
       });
