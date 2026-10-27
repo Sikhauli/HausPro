@@ -23,7 +23,7 @@ Do not enable live payments or payouts until every relevant gate has evidence at
    - Set `NODE_ENV=production`, a canonical HTTPS `EXPO_PUBLIC_API_URL` ending in `/api`, strict `CORS_ORIGINS`, database URLs, JWT/encryption secrets, private S3 storage, reachable ClamAV, email/SMS provider credentials, Sentry DSN, and operations-alert webhook.
    - Keep provider secrets in the deployment secret manager; never commit them or place secret keys in mobile variables.
    - Configure a pooled PostgreSQL URL for application traffic and a direct URL for migrations where the database provider requires that separation.
-   - Configure Redis with TLS and authentication if enabled. Treat Redis as shared infrastructure, not an in-process cache.
+   - `REDIS_URL` is now required in production. Configure a shared Redis service with TLS (`rediss://`) and authentication; the sensitive-route rate limiter uses atomic Redis counters across API replicas. Do not use a process-local fallback in production. Monitor Redis availability because protected auth, financial, and admin mutations return `503` if the shared limiter is unavailable.
 
 2. **Paystack sandbox acceptance**
    - Use a Paystack **test** secret key and a public HTTPS staging API/webhook endpoint.
@@ -57,4 +57,4 @@ Do not publish a capacity claim from unit tests or from the current CI bundle ex
 
 ## External dependencies still needed for final acceptance
 
-The real Paystack sandbox run requires test credentials and a reachable staging API. Production launch also requires the deployment-specific database/Redis/object-storage/ClamAV/email/SMS/Sentry/alert configuration, a successful encrypted restore rehearsal, and measured load-test results. Live payouts remain disabled until provider verification, reconciliation, finance approval, and release controls have passed acceptance.
+CI now runs CodeQL and dependency audits; the first audit surfaced existing high-severity advisories in both API and mobile dependency trees that must be remediated before release. The real Paystack sandbox run requires test credentials and a reachable staging API. Production launch also requires the deployment-specific database/Redis/object-storage/ClamAV/email/SMS/Sentry/alert configuration, a successful encrypted restore rehearsal, and measured load-test results. Live payouts remain disabled until provider verification, reconciliation, finance approval, and release controls have passed acceptance.
