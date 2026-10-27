@@ -56,7 +56,9 @@
     "ts-jest": "^29.4.1",
     "ts-node": "^10.9.2",
     "tsconfig-paths": "^4.2.0",
-    "typescript": "~5.9.2"
+    "typescript": "~5.9.2",
+    "eslint": "^9.39.2",
+    "typescript-eslint": "^8.46.0"
   },
   "jest": {
     "moduleFileExtensions": [
