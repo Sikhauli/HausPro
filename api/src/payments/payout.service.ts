@@ -168,8 +168,9 @@ export class PayoutService {
 
   @Cron('*/45 * * * * *')
   async processQueuedPayouts() {
-    await this.prisma.payoutTransfer.updateMany({ where: { status: 'SUBMITTING', updatedAt: { lt: new Date(Date.now() - 2 * 60_000) } }, data: { status: 'QUEUED', nextAttemptAt: new Date() } });
+    // Do not mutate ambiguous transfer states while this provider's payout adapter is disabled.
     if (this.config.get<string>('PAYSTACK_PAYOUTS_ENABLED') !== 'true') return;
+    await this.prisma.payoutTransfer.updateMany({ where: { status: 'SUBMITTING', updatedAt: { lt: new Date(Date.now() - 2 * 60_000) } }, data: { status: 'QUEUED', nextAttemptAt: new Date() } });
     const transfers = await this.prisma.payoutTransfer.findMany({ where: { status: 'QUEUED', nextAttemptAt: { lte: new Date() } }, take: 10, orderBy: { createdAt: 'asc' } });
     let bankMap: Record<string, string> = {};
     try { const raw = JSON.parse(this.config.get<string>('STITCH_BANK_ID_MAP_JSON', '{}')) as Record<string, string>; bankMap = Object.fromEntries(Object.entries(raw).map(([key, value]) => [key.trim().toLowerCase(), value])); } catch { bankMap = {}; }
