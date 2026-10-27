@@ -89,7 +89,12 @@ export class PaymentsService {
   async create(userId: string, data: any) {
     const job = await this.prisma.job.findUnique({
       where: { id: data.jobId },
-      include: { quotes: true, client: { select: { id: true, email: true, phone: true } } },
+      // Only load the accepted quote being paid. A job can accumulate many
+      // declined quotes; loading the full relation here wastes DB, network and heap.
+      include: {
+        quotes: { where: { id: data.quoteId, status: QuoteStatus.ACCEPTED }, take: 1 },
+        client: { select: { id: true, email: true, phone: true } },
+      },
     });
 
     if (!job || job.clientId !== userId) throw new NotFoundException('Job not found');
