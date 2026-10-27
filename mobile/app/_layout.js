@@ -15,6 +15,7 @@ import { ThemeProvider, useAppTheme } from '../src/theme/ThemeProvider';
 import { NetworkProvider } from '../src/providers/NetworkProvider';
 import { AuthProvider } from '../src/providers/AuthProvider';
 import { QueryProvider } from '../src/core/query/QueryProvider';
+import CookieConsentBanner from '../src/components/legal/CookieConsentBanner';
 
 SplashScreen.preventAutoHideAsync().catch(() => {});
 
@@ -80,6 +81,7 @@ function RootNavigator() {
         <Stack.Screen name="(tabs-client)" />
         <Stack.Screen name="(tabs-pro)" />
       </Stack>
+      <CookieConsentBanner />
     </View>
   );
 }
