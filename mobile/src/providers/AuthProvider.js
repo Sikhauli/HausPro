@@ -131,7 +131,7 @@ export function AuthProvider({ children }) {
           }
         } catch (error) { if (__DEV__) console.warn('Could not unregister push token during logout'); }
       }
-      await API.auth.logout();
+      await API.auth.signOut();
     } catch (error) {
       if (__DEV__) {
         console.error('Logout failed:', error);
