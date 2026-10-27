@@ -99,6 +99,10 @@ export class PaymentsService {
     if (!quote) throw new BadRequestException('Accepted quote not found');
 
     let paymentIntent = await this.prisma.paymentIntent.findUnique({ where: { jobId: job.id } });
+    if (paymentIntent && paymentIntent.provider !== 'paystack') {
+      throw new ConflictException('This job has a payment intent from a different provider; reconcile it before starting Paystack checkout');
+    }
+
     if (!paymentIntent) {
       try {
         paymentIntent = await this.prisma.paymentIntent.create({
