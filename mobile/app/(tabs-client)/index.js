@@ -182,7 +182,7 @@ export default function Home() {
           />
           <QuickAction
             C={C} radius={radius} icon="receipt-outline" label="Payments"
-            onPress={() => r.push('/payments')}
+            onPress={() => r.push('/settings/payments')}
           />
         </View>
 
