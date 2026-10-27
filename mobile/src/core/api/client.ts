@@ -223,6 +223,8 @@ export const typedApi = {
   bank: {
     get: async () => unwrap(await apiFetch('/bank-account')),
     save: async (payload:{accountHolder:string;bankName:string;accountNumber?:string;branchCode:string;accountType?:'current'|'savings'|'transmission';currentPassword?:string}) => unwrap(await apiFetch('/bank-account',{method:'POST',body:JSON.stringify(payload),headers:{'Idempotency-Key':requestId()}})),
+    listPaystackBanks: async () => unwrap(await apiFetch('/bank-account/paystack-banks')),
+    verifyPaystackAccount: async (payload:{bankCode:string;holderType:'personal'|'business';documentType:'identityNumber'|'passportNumber'|'businessRegistrationNumber';documentNumber:string;currentPassword:string}) => unwrap(await apiFetch('/bank-account/verify-paystack',{method:'POST',body:JSON.stringify(payload),headers:{'Idempotency-Key':requestId()}})),
   },
   activity: {
     list: async () => unwrap(await apiFetch('/activity/list')),

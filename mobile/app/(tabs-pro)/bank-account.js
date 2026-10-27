@@ -28,6 +28,7 @@ const EMPTY = {
   account_type: 'current',
   current_password: '',
 };
+const VERIFY_EMPTY = { bank_code: '', holder_type: 'personal', document_type: 'identityNumber', document_number: '', current_password: '' };
 
 export default function Bank() {
   const { colors: C, radius, isDark } = useAppTheme();
@@ -41,6 +42,12 @@ export default function Bank() {
   const [savedAt, setSavedAt] = useState(null);
   const [error, setError] = useState('');
   const [focused, setFocused] = useState(null);
+  const [verification, setVerification] = useState(VERIFY_EMPTY);
+  const [bankOptions, setBankOptions] = useState([]);
+  const [loadingBanks, setLoadingBanks] = useState(false);
+  const [verifying, setVerifying] = useState(false);
+  const [verificationError, setVerificationError] = useState('');
+  const [verificationMessage, setVerificationMessage] = useState('');
 
   useEffect(() => {
     let alive = true;
@@ -115,6 +122,8 @@ export default function Bank() {
       cleaned.current_password = '';
       cleaned.account_type_confirmed = !!saved?.data?.accountTypeConfirmedAt;
       cleaned.payout_hold_until = saved?.data?.payoutHoldUntil || null;
+      cleaned.paystack_account_verified = false;
+      cleaned.paystack_account_verified_at = null;
       cleaned.account_number_confirm = cleaned.account_number;
       cleaned.current_password = '';
       setAccount(cleaned);
@@ -137,7 +146,43 @@ export default function Bank() {
   }, [saving, hasStored, dirty, valid, original.account_type_confirmed]);
 
   const payoutOnHold = Boolean(original.payout_hold_until && new Date(original.payout_hold_until).getTime() > Date.now());
-  const payoutStatusColor = payoutOnHold ? C.warning : original.account_type_confirmed ? C.success : C.warning;
+  const payoutStatusColor = payoutOnHold ? C.warning : original.account_type_confirmed && original.paystack_account_verified ? C.success : C.warning;
+
+  const setVerificationField = (key) => (value) => {
+    setVerificationError('');
+    setVerificationMessage('');
+    setVerification((current) => ({ ...current, [key]: value, ...(key === 'holder_type' ? { document_type: value === 'business' ? 'businessRegistrationNumber' : 'identityNumber' } : {}) }));
+  };
+  const loadPaystackBanks = useCallback(async () => {
+    setLoadingBanks(true); setVerificationError('');
+    try {
+      const response = await API.bank.listPaystackBanks();
+      const banks = Array.isArray(response?.data) ? response.data : [];
+      setBankOptions(banks);
+      if (banks.length) setVerification((current) => ({ ...current, bank_code: current.bank_code || banks[0].code }));
+      if (!banks.length) setVerificationError('No banks are currently enabled for Paystack account validation.');
+    } catch (e) {
+      setVerificationError(e?.userMessage || e?.message || 'Unable to load Paystack-supported banks. Confirm the API is configured for test mode.');
+    } finally { setLoadingBanks(false); }
+  }, []);
+  const verifyPayoutAccount = useCallback(async () => {
+    if (!hasStored || !verification.bank_code || !verification.document_number.trim() || verification.current_password.length < 8) {
+      setVerificationError('Select a supported bank and enter the requested identity details and current password.'); return;
+    }
+    setVerifying(true); setVerificationError(''); setVerificationMessage('');
+    try {
+      const response = await API.bank.verifyPaystackAccount(verification);
+      const data = response?.data || {};
+      const bankName = data.bankName || account.bank_name;
+      setAccount((current) => ({ ...current, bank_name: bankName }));
+      setOriginal((current) => ({ ...current, bank_name: bankName, paystack_account_verified: true, paystack_account_verified_at: data.verifiedAt || new Date().toISOString() }));
+      setVerificationMessage(data.message || 'Payout account verified with Paystack Test Mode.');
+      setVerification((current) => ({ ...current, document_number: '', current_password: '' }));
+    } catch (e) {
+      setVerificationError(e?.userMessage || e?.message || 'Paystack could not verify this payout account.');
+      setVerification((current) => ({ ...current, document_number: '', current_password: '' }));
+    } finally { setVerifying(false); }
+  }, [hasStored, verification, account.bank_name]);
 
   if (loading) {
     return (
@@ -214,7 +259,7 @@ export default function Bank() {
                   },
                 ]}
               >
-                <Ionicons name={original.account_type_confirmed ? 'checkmark-circle' : 'alert-circle'} size={20} color={payoutStatusColor} />
+                <Ionicons name={original.account_type_confirmed && original.paystack_account_verified ? 'checkmark-circle' : 'alert-circle'} size={20} color={payoutStatusColor} />
               </View>
               <View style={{ flex: 1, gap: 3 }}>
                 <Text style={[styles.statusEyebrow, { color: C.muted }]}>
@@ -238,7 +283,7 @@ export default function Bank() {
                 ]}
               >
                 <View style={[styles.pillDot, { backgroundColor: payoutStatusColor }]} />
-                <Text style={[styles.pillText, { color: payoutStatusColor }]}>{payoutOnHold ? 'PAYOUT HOLD' : original.account_type_confirmed ? 'ACTIVE' : 'CONFIRM TYPE'}</Text>
+                <Text style={[styles.pillText, { color: payoutStatusColor }]}>{payoutOnHold ? 'PAYOUT HOLD' : !original.account_type_confirmed ? 'CONFIRM TYPE' : !original.paystack_account_verified ? 'VERIFY ACCOUNT' : 'ACTIVE'}</Text>
               </View>
             </View>
           )}
@@ -379,6 +424,39 @@ export default function Bank() {
               </View>
             )}
           </View>
+
+          {hasStored && !original.paystack_account_verified && (
+            <View style={[styles.card, { backgroundColor: C.surface, borderColor: C.border, borderRadius: radius.xl, marginTop: 14 }]}>
+              <Text style={[styles.sectionLabel, { color: C.muted }]}>PAYSTACK PAYOUT VERIFICATION</Text>
+              <Text style={{ color: C.muted, fontSize: 12, lineHeight: 18, marginBottom: 12 }}>Sandbox verification only. Live payouts remain disabled. Your identity document number is sent to Paystack for this request and is not stored by HausPro.</Text>
+              <Button onPress={loadPaystackBanks} loading={loadingBanks} disabled={loadingBanks}>Load supported banks</Button>
+              {bankOptions.length > 0 && <View style={{ marginTop: 12, gap: 8 }}>
+                <Text style={{ color: C.muted, fontSize: 11, fontWeight: '800' }}>SELECT BANK</Text>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+                  {bankOptions.map((bank) => <Pressable key={bank.code} onPress={() => setVerificationField('bank_code')(bank.code)} style={{ borderWidth: 1, borderColor: verification.bank_code === bank.code ? C.primary : C.border, backgroundColor: verification.bank_code === bank.code ? withAlpha(C.primary, 0.10) : C.surface, borderRadius: radius.md, paddingHorizontal: 12, paddingVertical: 9 }}>
+                    <Text style={{ color: verification.bank_code === bank.code ? C.primary : C.text, fontSize: 12, fontWeight: '700' }}>{bank.name}</Text>
+                  </Pressable>)}
+                </ScrollView>
+              </View>}
+              <Text style={{ color: C.muted, fontSize: 11, fontWeight: '800', marginTop: 14, marginBottom: 8 }}>ACCOUNT HOLDER TYPE</Text>
+              <View style={{ flexDirection: 'row', gap: 8, marginBottom: 12 }}>
+                {[{ value: 'personal', label: 'Personal' }, { value: 'business', label: 'Business' }].map((item) => <Pressable key={item.value} onPress={() => setVerificationField('holder_type')(item.value)} style={{ flex: 1, borderWidth: 1, borderColor: verification.holder_type === item.value ? C.primary : C.border, backgroundColor: verification.holder_type === item.value ? withAlpha(C.primary, 0.10) : C.surface, borderRadius: radius.md, paddingVertical: 11, alignItems: 'center' }}>
+                  <Text style={{ color: verification.holder_type === item.value ? C.primary : C.text, fontSize: 12, fontWeight: '800' }}>{item.label}</Text>
+                </Pressable>)}
+              </View>
+              <Text style={{ color: C.muted, fontSize: 11, fontWeight: '800', marginBottom: 8 }}>IDENTITY DOCUMENT</Text>
+              <View style={{ flexDirection: 'row', gap: 8, marginBottom: 12 }}>
+                {(verification.holder_type === 'business' ? [{ value: 'businessRegistrationNumber', label: 'Registration' }] : [{ value: 'identityNumber', label: 'SA ID' }, { value: 'passportNumber', label: 'Passport' }]).map((item) => <Pressable key={item.value} onPress={() => setVerificationField('document_type')(item.value)} style={{ flex: 1, borderWidth: 1, borderColor: verification.document_type === item.value ? C.primary : C.border, backgroundColor: verification.document_type === item.value ? withAlpha(C.primary, 0.10) : C.surface, borderRadius: radius.md, paddingVertical: 11, alignItems: 'center' }}>
+                  <Text style={{ color: verification.document_type === item.value ? C.primary : C.text, fontSize: 12, fontWeight: '800' }}>{item.label}</Text>
+                </Pressable>)}
+              </View>
+              <Field label="IDENTITY / REGISTRATION NUMBER" icon="shield-checkmark-outline" value={verification.document_number} onChangeText={setVerificationField('document_number')} secureTextEntry autoCapitalize="characters" autoComplete="off" textContentType="none" placeholder="Used for verification only" />
+              <Field label="CURRENT PASSWORD" icon="lock-closed-outline" value={verification.current_password} onChangeText={setVerificationField('current_password')} secureTextEntry autoCapitalize="none" autoComplete="current-password" textContentType="password" placeholder="Confirm your identity" />
+              {!!verificationError && <View style={[styles.statusBox, { backgroundColor: withAlpha(C.danger, 0.08), borderColor: withAlpha(C.danger, 0.25), borderRadius: radius.md }]} accessibilityLiveRegion="polite"><Ionicons name="alert-circle" size={16} color={C.danger} /><Text style={[styles.statusBoxText, { color: C.danger }]}>{verificationError}</Text></View>}
+              {!!verificationMessage && <Text style={{ color: C.success, fontSize: 12, lineHeight: 18, marginTop: 8 }}>{verificationMessage}</Text>}
+              <View style={{ marginTop: 12 }}><Button onPress={verifyPayoutAccount} loading={verifying} disabled={verifying || !verification.bank_code || !verification.document_number.trim() || verification.current_password.length < 8} icon="shield-checkmark">Verify payout account</Button></View>
+            </View>
+          )}
 
           {/* ── Compliance footer ── */}
           <View style={styles.complianceRow}>

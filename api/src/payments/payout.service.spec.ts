@@ -49,6 +49,17 @@ describe('PayoutService release guard', () => {
     expect(handle).toHaveBeenCalledWith(expect.objectContaining({ providerReference: 'hp_0123456789abcdef0123456789abcdef', status: 'DisbursementPending' }));
   });
 
+  it('recovers a worker crash before provider submission using the same reference', async () => {
+    const transfer = { id: 'payout-crashed', nonce: 'hauspro-payout-crash', providerReference: 'hp_0123456789abcdef0123456789abcdef', status: 'SUBMITTING', amountCents: 9000, currency: 'ZAR', attempts: 1, updatedAt: new Date(Date.now() - 120_000) };
+    const prisma = { payoutTransfer: { findMany: jest.fn().mockResolvedValue([transfer]), updateMany: jest.fn().mockResolvedValue({ count: 1 }), update: jest.fn() }, $queryRaw: jest.fn().mockResolvedValue([{ ownerToken: 'test-owner' }]), $executeRaw: jest.fn().mockResolvedValue(1) } as any;
+    const config = { get: (key: string, fallback?: string) => key === 'PAYSTACK_PAYOUTS_ENABLED' ? 'true' : fallback } as any;
+    const paystack = { verifyTransfer: jest.fn().mockResolvedValue(null), transferReferenceForNonce: jest.fn().mockReturnValue(transfer.providerReference) } as any;
+    const service = new PayoutService(prisma, {} as any, {} as any, config, {} as any, paystack);
+    await service.reconcileSubmittedPayouts();
+    expect(paystack.verifyTransfer).toHaveBeenCalledWith(transfer.providerReference);
+    expect(prisma.payoutTransfer.updateMany).toHaveBeenCalledWith({ where: { id: transfer.id, status: 'SUBMITTING', providerReference: transfer.providerReference }, data: expect.objectContaining({ status: 'QUEUED', nextAttemptAt: expect.any(Date) }) });
+  });
+
   it('does not requeue ambiguous submissions while payout support is disabled', async () => {
     const prisma = { payoutTransfer: { updateMany: jest.fn(), findMany: jest.fn() }, $queryRaw: jest.fn().mockResolvedValue([{ ownerToken: 'test-owner' }]), $executeRaw: jest.fn().mockResolvedValue(1) } as any;
     const config = { get: (key: string, fallback?: string) => key === 'PAYSTACK_PAYOUTS_ENABLED' ? 'false' : fallback } as any;

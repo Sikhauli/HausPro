@@ -269,14 +269,24 @@ export class PayoutService {
   async reconcileSubmittedPayouts() {
     if (this.config.get<string>('PAYSTACK_PAYOUTS_ENABLED') !== 'true') return;
     const stale = await this.prisma.payoutTransfer.findMany({
-      where: { status: { in: ['SUBMITTED', 'SETTLED_REVIEW', 'PAUSED', 'NEEDS_REVIEW'] }, updatedAt: { lt: new Date(Date.now() - 60_000) } },
+      where: { status: { in: ['SUBMITTING', 'SUBMITTED', 'SETTLED_REVIEW', 'PAUSED', 'NEEDS_REVIEW'] }, updatedAt: { lt: new Date(Date.now() - 60_000) } },
       take: 25, orderBy: { updatedAt: 'asc' },
     });
     for (const transfer of stale) {
       const reference = transfer.providerReference || this.paystack.transferReferenceForNonce(transfer.nonce);
       try {
         const result = await this.paystack.verifyTransfer(reference);
-        if (!result) continue;
+        if (!result) {
+          // Recover a worker crash after the claim but before the provider response.
+          // Reuse the deterministic provider reference to prevent duplicate transfers.
+          if (transfer.status === 'SUBMITTING') {
+            await this.prisma.payoutTransfer.updateMany({
+              where: { id: transfer.id, status: 'SUBMITTING', providerReference: reference },
+              data: { status: 'QUEUED', failureReason: 'No Paystack transfer found during reconciliation; safe retry uses the same reference', nextAttemptAt: new Date() },
+            });
+          }
+          continue;
+        }
         if (result.amount !== transfer.amountCents || String(result.currency).toUpperCase() !== transfer.currency) {
           await this.prisma.payoutTransfer.update({ where: { id: transfer.id }, data: { status: 'SETTLED_REVIEW', failureReason: 'Paystack reconciliation amount/currency mismatch' } });
           await this.prisma.auditEvent.create({ data: { action: 'PAYSTACK_TRANSFER_RECONCILIATION_MISMATCH', resourceType: 'PayoutTransfer', resourceId: transfer.id, metadata: { providerReference: reference, expectedAmountCents: transfer.amountCents, actualAmountCents: result.amount ?? null, expectedCurrency: transfer.currency, actualCurrency: result.currency ?? null } } });

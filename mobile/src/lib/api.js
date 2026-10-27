@@ -82,6 +82,11 @@ export const API = {
   },
   chats: { list: async()=>({data:await typedApi.chats.list()}), create: async(participantId,jobId)=>({data:await typedApi.chats.create(participantId,jobId)}) },
   disputes: { open: async(p)=>({data:await typedApi.disputes.open(p.job_id,p.reason)}), get: async(id)=>({data:await typedApi.disputes.get(id)}) },
-  bank: { get: async()=>{const a=await typedApi.bank.get();return {data:a?{...a,account_holder:a.accountHolder,bank_name:a.bankName,account_number:'',account_number_last4:a.accountNumberLast4,branch_code:a.branchCode,account_type:a.accountType,account_type_confirmed:!!a.accountTypeConfirmedAt,payout_hold_until:a.payoutHoldUntil,updated_at:a.updatedAt}:null}}, save: async(p)=>({data:await typedApi.bank.save({accountHolder:p.account_holder,bankName:p.bank_name,accountNumber:/^\d{6,20}$/.test(String(p.account_number||''))?p.account_number:undefined,branchCode:p.branch_code,accountType:p.account_type,currentPassword:p.currentPassword})}) },
+  bank: {
+    get: async()=>{const a=await typedApi.bank.get();return {data:a?{...a,account_holder:a.accountHolder,bank_name:a.bankName,account_number:'',account_number_last4:a.accountNumberLast4,branch_code:a.branchCode,account_type:a.accountType,account_type_confirmed:!!a.accountTypeConfirmedAt,payout_hold_until:a.payoutHoldUntil,paystack_account_verified:!!a.paystackAccountVerified,paystack_account_verified_at:a.paystackAccountVerifiedAt,updated_at:a.updatedAt}:null}},
+    save: async(p)=>({data:await typedApi.bank.save({accountHolder:p.account_holder,bankName:p.bank_name,accountNumber:/^\d{6,20}$/.test(String(p.account_number||''))?p.account_number:undefined,branchCode:p.branch_code,accountType:p.account_type,currentPassword:p.currentPassword})}),
+    listPaystackBanks: async()=>({data:await typedApi.bank.listPaystackBanks()}),
+    verifyPaystackAccount: async(p)=>({data:await typedApi.bank.verifyPaystackAccount({bankCode:p.bank_code,holderType:p.holder_type,documentType:p.document_type,documentNumber:p.document_number,currentPassword:p.current_password})}),
+  },
 };
 export default API;
