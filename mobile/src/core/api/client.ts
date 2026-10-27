@@ -273,6 +273,7 @@ export const typedApi = {
     mfaVerify: async (code: string): Promise<{ mfaToken: string; expiresInSeconds: number }> =>
       unwrap(await apiFetch('/admin/mfa/verify', { method: 'POST', body: JSON.stringify({ code }) })),
     dashboard: async () => unwrap(await apiFetch('/admin/dashboard')),
+    analytics: async (days = 30) => unwrap(await apiFetch(`/admin/analytics?days=${encodeURIComponent(String(days))}`)),
     users: async (): Promise<AdminUser[]> => unwrap(await apiFetch('/admin/users')),
     jobs: async (): Promise<AdminJob[]> => unwrap(await apiFetch('/admin/jobs')),
     verifications: async (): Promise<AdminVerification[]> => unwrap(await apiFetch('/admin/verifications')),
