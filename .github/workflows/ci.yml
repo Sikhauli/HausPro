@@ -48,6 +48,7 @@ jobs:
           cache: npm
           cache-dependency-path: api/package-lock.json
       - run: npm ci
+      - run: npm run lint
       - run: npx prisma validate
       - run: npm run build
       - run: npx prisma migrate deploy
@@ -71,6 +72,7 @@ jobs:
           cache-dependency-path: mobile/package-lock.json
       # react-native 0.86 vs reanimated 4.1 peer range (see AGENTS.md)
       - run: npm ci --legacy-peer-deps
+      - run: npm run lint
       - run: npm run typecheck
       - run: npm run check:routes
       - run: EXPO_PUBLIC_ENV=production EXPO_PUBLIC_API_URL=https://api.example.com/api npx expo export --platform android --output-dir /tmp/hauspro-mobile-export-android
