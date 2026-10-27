@@ -38,7 +38,8 @@ export class UploadsService {
       const finish = (error?: Error) => {
         if (settled) return;
         settled = true; socket.destroy();
-        error ? reject(error) : resolve();
+        if (error) reject(error);
+        else resolve();
       };
       socket.setTimeout(10_000, () => finish(new Error('Malware scanner timed out')));
       socket.on('error', () => finish(new Error('Malware scanner unavailable')));
