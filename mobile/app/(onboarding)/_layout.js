@@ -35,7 +35,7 @@ export default function OnboardingLayout() {
     }
 
     if (stage === 'needs-verification') {
-      const allowed = new Set(['verification-gate', 'welcome', 'id-upload']);
+      const allowed = new Set(['verification-gate', 'welcome', 'id-upload', 'phone-otp', 'selfie-liveness', 'pro-skills', 'review']);
       if (!allowed.has(current)) router.replace('/(onboarding)/verification-gate');
       return;
     }
