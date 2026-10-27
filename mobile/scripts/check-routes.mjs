@@ -32,7 +32,7 @@ function walk(dir) {
 function normalizeTarget(value) {
   let target = value.replace(/\\/g, '').split(/[?#]/, 1)[0];
   if (!target.startsWith('/') || target.startsWith('//')) return null;
-  target = target.replace(/\$\{[^}]+\}/g, ':dynamic');
+  target = target.replace(/\$\{[^}]+\}/g, ':dynamic').replace(/\[(?:\.\.\.)?([^\]]+)\]/g, (_match, name) => name.startsWith('...') ? '*' : ':' + name);
   const segments = target.split('/').filter(Boolean).filter((segment) => !/^\(.*\)$/.test(segment));
   return segments.length ? '/' + segments.join('/') : '/';
 }
