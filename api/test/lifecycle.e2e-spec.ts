@@ -143,11 +143,11 @@ lifecycle('client-to-professional marketplace lifecycle (HTTP + PostgreSQL)', ()
     expect(ledger).toHaveLength(2);
     expect(ledger.reduce((sum, entry) => sum + entry.amountCents, 0)).toBe(250000);
 
-    const pngSignature = Buffer.from('89504e470d0a1a0a', 'hex');
+    const pngImage = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/WioAAAAASUVORK5CYII=', 'base64');
     const uploadPhoto = async () => {
       const form = new FormData();
       form.append('jobId', job.id);
-      form.append('file', new Blob([pngSignature], { type: 'image/png' }), `proof-${randomUUID()}.png`);
+      form.append('file', new Blob([pngImage], { type: 'image/png' }), `proof-${randomUUID()}.png`);
       const response = await fetch(`${baseUrl}/api/escrow/proof-photo`, {
         method: 'POST',
         headers: { Authorization: `Bearer ${proAuth.accessToken}` },
