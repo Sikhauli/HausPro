@@ -1,7 +1,7 @@
 name: CI
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.workflow_run.head_branch || github.ref }}
+  group: ci-v2-${{ github.event.workflow_run.head_branch || github.ref }}
   cancel-in-progress: true
 
 on:
