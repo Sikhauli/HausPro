@@ -119,34 +119,71 @@ export class AdminService {
       }),
       this.prisma.ledgerEntry.count({ where }),
     ]);
-    // Global reconciliation is precomputed on a schedule. A job-filtered query remains live.
+
+    // The scheduled global snapshot avoids rescanning the entire ledger for every
+    // admin request. A job-filtered view stays live, but aggregates in PostgreSQL
+    // rather than allocating one JavaScript object per journal.
     const snapshot = jobId ? null : await this.prisma.ledgerReconciliationSnapshot.findUnique({ where: { id: 'global' } });
     let byCurrency: Record<string, { debits: number; credits: number; balanced: boolean }> = {};
     let unbalancedJournals: Array<{ journalId: string; currency: string; debits: number; credits: number; differenceCents: number }> = [];
+    let reconciliationUpdatedAt: Date | null = snapshot?.updatedAt ?? null;
+
     if (snapshot) {
       byCurrency = snapshot.byCurrency as unknown as typeof byCurrency;
       unbalancedJournals = snapshot.unbalancedJournals as unknown as typeof unbalancedJournals;
     } else {
-      const [groups, journalGroups] = await Promise.all([
-        this.prisma.ledgerEntry.groupBy({ by: ['currency', 'direction'], where, _sum: { amountCents: true } }),
-        this.prisma.ledgerEntry.groupBy({ by: ['journalId', 'currency', 'direction'], where, _sum: { amountCents: true } }),
-      ]);
-      for (const group of groups) {
-        const bucket = byCurrency[group.currency] ??= { debits: 0, credits: 0, balanced: true };
-        const amount = group._sum.amountCents ?? 0;
-        if (group.direction === 'DEBIT') bucket.debits = amount; else bucket.credits = amount;
+      const currencyRows = jobId
+        ? await this.prisma.$queryRaw<Array<{ currency: string; debits: bigint; credits: bigint }>>`
+            SELECT "currency",
+              COALESCE(SUM(CASE WHEN "direction" = 'DEBIT' THEN "amountCents" ELSE 0 END), 0)::bigint AS "debits",
+              COALESCE(SUM(CASE WHEN "direction" = 'CREDIT' THEN "amountCents" ELSE 0 END), 0)::bigint AS "credits"
+            FROM "LedgerEntry" WHERE "jobId" = ${jobId}
+            GROUP BY "currency" ORDER BY "currency" ASC
+          `
+        : await this.prisma.$queryRaw<Array<{ currency: string; debits: bigint; credits: bigint }>>`
+            SELECT "currency",
+              COALESCE(SUM(CASE WHEN "direction" = 'DEBIT' THEN "amountCents" ELSE 0 END), 0)::bigint AS "debits",
+              COALESCE(SUM(CASE WHEN "direction" = 'CREDIT' THEN "amountCents" ELSE 0 END), 0)::bigint AS "credits"
+            FROM "LedgerEntry"
+            GROUP BY "currency" ORDER BY "currency" ASC
+          `;
+      const journalRows = jobId
+        ? await this.prisma.$queryRaw<Array<{ journalId: string; currency: string; debits: bigint; credits: bigint }>>`
+            SELECT "journalId", "currency",
+              COALESCE(SUM(CASE WHEN "direction" = 'DEBIT' THEN "amountCents" ELSE 0 END), 0)::bigint AS "debits",
+              COALESCE(SUM(CASE WHEN "direction" = 'CREDIT' THEN "amountCents" ELSE 0 END), 0)::bigint AS "credits"
+            FROM "LedgerEntry" WHERE "jobId" = ${jobId}
+            GROUP BY "journalId", "currency"
+            HAVING COALESCE(SUM(CASE WHEN "direction" = 'DEBIT' THEN "amountCents" ELSE -"amountCents" END), 0) <> 0
+            ORDER BY MIN("createdAt") ASC LIMIT 100
+          `
+        : await this.prisma.$queryRaw<Array<{ journalId: string; currency: string; debits: bigint; credits: bigint }>>`
+            SELECT "journalId", "currency",
+              COALESCE(SUM(CASE WHEN "direction" = 'DEBIT' THEN "amountCents" ELSE 0 END), 0)::bigint AS "debits",
+              COALESCE(SUM(CASE WHEN "direction" = 'CREDIT' THEN "amountCents" ELSE 0 END), 0)::bigint AS "credits"
+            FROM "LedgerEntry"
+            GROUP BY "journalId", "currency"
+            HAVING COALESCE(SUM(CASE WHEN "direction" = 'DEBIT' THEN "amountCents" ELSE -"amountCents" END), 0) <> 0
+            ORDER BY MIN("createdAt") ASC LIMIT 100
+          `;
+
+      for (const row of currencyRows) {
+        const debits = Number(row.debits);
+        const credits = Number(row.credits);
+        byCurrency[row.currency] = { debits, credits, balanced: debits === credits };
       }
-      for (const bucket of Object.values(byCurrency)) bucket.balanced = bucket.debits === bucket.credits;
-      const journals = new Map<string, { journalId: string; currency: string; debits: number; credits: number }>();
-      for (const group of journalGroups) {
-        const key = `${group.journalId}:${group.currency}`;
-        const journal = journals.get(key) || { journalId: group.journalId, currency: group.currency, debits: 0, credits: 0 };
-        if (group.direction === 'DEBIT') journal.debits = group._sum.amountCents || 0; else journal.credits = group._sum.amountCents || 0;
-        journals.set(key, journal);
-      }
-      unbalancedJournals = [...journals.values()].filter((j) => j.debits !== j.credits).map((j) => ({ ...j, differenceCents: j.debits - j.credits }));
+      unbalancedJournals = journalRows.map((row) => {
+        const debits = Number(row.debits);
+        const credits = Number(row.credits);
+        return { journalId: row.journalId, currency: row.currency, debits, credits, differenceCents: debits - credits };
+      });
+      reconciliationUpdatedAt = new Date();
     }
-    return { items, page, pageSize, total, hasNextPage: (page + 1) * pageSize < total, reconciliation: byCurrency, unbalancedJournals, reconciliationUpdatedAt: snapshot?.updatedAt ?? null };
+
+    return {
+      items, page, pageSize, total, hasNextPage: (page + 1) * pageSize < total,
+      reconciliation: byCurrency, unbalancedJournals, reconciliationUpdatedAt,
+    };
   }
 
   async reviewVerification(actorId: string, id: string, status: VerificationStatus, reason?: string) {
