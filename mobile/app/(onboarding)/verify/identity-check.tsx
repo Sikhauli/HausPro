@@ -76,9 +76,8 @@ export default function IdentityCheck() {
         backUri: photos.back!,
         selfieUri: photos.selfie!,
       });
+      // Show the provider result before the user continues to phone verification.
       setResult(response.data);
-      // Provider verdicts are recorded for review; phone verification remains required.
-      router.push('/(onboarding)/verify/phone-otp');
     } catch (e:unknown) {
       const message = e && typeof e === 'object' && 'userMessage' in e && typeof e.userMessage === 'string' ? e.userMessage : e instanceof Error ? e.message : 'We could not complete identity checks. Please try again.';
       setError(message);
@@ -183,8 +182,8 @@ export default function IdentityCheck() {
       </ScrollView>
 
       <View style={[styles.footer,{backgroundColor:C.surface,borderTopColor:C.border,paddingBottom:insets.bottom+12}]}>
-        <Pressable onPress={submit} disabled={!complete} style={[styles.cta,{backgroundColor:complete?C.primary:C.primary+'55'}]} accessibilityRole="button" accessibilityState={{disabled:!complete,busy:loading}}>
-          {loading ? <ActivityIndicator color="#fff"/> : <><Text style={styles.ctaText}>Verify identity</Text><Ionicons name="arrow-forward" size={18} color="#fff"/></>}
+        <Pressable onPress={() => result ? router.push('/(onboarding)/verify/phone-otp') : submit()} disabled={!result && !complete} style={[styles.cta,{backgroundColor:(result || complete)?C.primary:C.primary+'55'}]} accessibilityRole="button" accessibilityState={{disabled:!result && !complete,busy:loading}}>
+          {loading ? <ActivityIndicator color="#fff"/> : <><Text style={styles.ctaText}>{result ? 'Continue to phone verification' : 'Verify identity'}</Text><Ionicons name="arrow-forward" size={18} color="#fff"/></>}
         </Pressable>
         <Text style={[styles.footerHint,{color:C.muted}]}>Your photos are encrypted in transit and stored privately for verification.</Text>
       </View>
