@@ -24,9 +24,12 @@ export class DistributedRateLimitMiddleware implements NestMiddleware {
     if (!rule) return next();
 
     const ip = req.ip || req.socket.remoteAddress || 'unknown';
+    const now = Date.now();
+    const window = Math.floor(now / 60_000);
     const key = this.redis.key('rate-limit-v1', {
       scope: rule.scope,
       ip: createHash('sha256').update(ip).digest('hex'),
+      window,
     });
 
     const count = await this.redis.incrementWindow(key, 60);
@@ -44,7 +47,8 @@ export class DistributedRateLimitMiddleware implements NestMiddleware {
 
     res.setHeader('RateLimit-Limit', String(rule.limit));
     res.setHeader('RateLimit-Remaining', String(Math.max(0, rule.limit - count)));
-    res.setHeader('RateLimit-Reset', String(Math.ceil(Date.now() / 1000) + 60));
+    // The Redis key includes the wall-clock minute, so this reset timestamp matches the actual quota window.
+    res.setHeader('RateLimit-Reset', String((window + 1) * 60));
     if (count > rule.limit) {
       res.setHeader('Retry-After', '60');
       res.status(429).json({
