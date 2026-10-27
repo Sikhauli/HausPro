@@ -122,4 +122,71 @@ describe('PaystackService', () => {
       jobId: 'job-1',
     })).rejects.toBeInstanceOf(ServiceUnavailableException);
   });
+
+  it('validates a South African bank account without persisting identity details', async () => {
+    const fetchSpy = jest.spyOn(global, 'fetch').mockResolvedValue({
+      ok: true, status: 200,
+      json: async () => ({ status: true, data: {
+        verified: true, accountAcceptsCredits: true, accountHolderMatch: true, accountOpen: true,
+        verificationMessage: 'Account is verified successfully',
+      } }),
+    } as Response);
+    const service = new PaystackService(config({ PAYSTACK_MODE: 'test', PAYSTACK_SECRET_KEY: 'sk_test_example' }));
+    const result = await service.validateSouthAfricanAccount({
+      bankCode: '632005', accountNumber: '0123456789', accountName: 'Ann Bron',
+      accountType: 'personal', documentType: 'identityNumber', documentNumber: '1234567890123',
+    });
+    expect(result.verified).toBe(true);
+    expect(JSON.parse(String(fetchSpy.mock.calls[0][1]?.body))).toMatchObject({
+      bank_code: '632005', country_code: 'ZA', account_number: '0123456789',
+      account_name: 'Ann Bron', document_type: 'identityNumber', document_number: '1234567890123',
+    });
+  });
+
+  it('creates a South African transfer recipient using the verified BASA type', async () => {
+    const fetchSpy = jest.spyOn(global, 'fetch').mockResolvedValue({
+      ok: true, status: 200, json: async () => ({ status: true, data: { recipient_code: 'RCP_test123' } }),
+    } as Response);
+    const service = new PaystackService(config({ PAYSTACK_MODE: 'test', PAYSTACK_SECRET_KEY: 'sk_test_example' }));
+    const result = await service.createSouthAfricanTransferRecipient({
+      name: 'Ann Bron', accountNumber: '0123456789', bankCode: '632005', description: 'HausPro professional',
+    });
+    expect(result.recipientCode).toBe('RCP_test123');
+    expect(JSON.parse(String(fetchSpy.mock.calls[0][1]?.body))).toMatchObject({
+      type: 'basa', name: 'Ann Bron', account_number: '0123456789', bank_code: '632005', currency: 'ZAR',
+    });
+  });
+
+  it('uses a stable bounded transfer reference and refuses transfers when payout is disabled', async () => {
+    const fetchSpy = jest.spyOn(global, 'fetch');
+    const disabled = new PaystackService(config({
+      PAYSTACK_MODE: 'test', PAYSTACK_SECRET_KEY: 'sk_test_example', PAYSTACK_PAYOUTS_ENABLED: 'false',
+    }));
+    const input = {
+      nonce: 'hauspro-payout-long-internal-nonce', amountCents: 12500, currency: 'ZAR',
+      recipientCode: 'RCP_test123', reason: 'Professional payout',
+    };
+    await expect(disabled.initiateTransfer(input)).rejects.toBeInstanceOf(ServiceUnavailableException);
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    fetchSpy.mockImplementation(async (_input, init) => {
+      const requestBody = JSON.parse(String(init?.body));
+      return {
+        ok: true, status: 200, json: async () => ({ status: true, data: { reference: requestBody.reference, status: 'pending' } }),
+      } as Response;
+    });
+    const enabled = new PaystackService(config({
+      PAYSTACK_MODE: 'test', PAYSTACK_SECRET_KEY: 'sk_test_example', PAYSTACK_PAYOUTS_ENABLED: 'true',
+    }));
+    const result = await enabled.initiateTransfer(input);
+    const reference = JSON.parse(String(fetchSpy.mock.calls[0][1]?.body)).reference as string;
+    expect(result).toEqual({ providerReference: reference, status: 'pending' });
+    expect(reference).toMatch(/^hp_[a-f0-9]{32}$/);
+    expect(reference.length).toBeGreaterThanOrEqual(16);
+    expect(reference.length).toBeLessThanOrEqual(50);
+    expect(JSON.parse(String(fetchSpy.mock.calls[0][1]?.body))).toMatchObject({
+      source: 'balance', amount: 12500, currency: 'ZAR', recipient: 'RCP_test123', reference,
+    });
+    expect((await enabled.initiateTransfer(input)).providerReference).toBe(reference);
+  });
 });
