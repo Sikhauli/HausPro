@@ -1,4 +1,6 @@
-import { BadRequestException, ConflictException, Injectable } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, Logger } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { Cron } from '@nestjs/schedule';
 import {
   Prisma,
   VerificationAssetKind,
@@ -32,7 +34,69 @@ const ID_ASSET_KINDS: VerificationAssetKind[] = [
 
 @Injectable()
 export class VerificationService {
-  constructor(private readonly prisma: PrismaService, private readonly uploads: UploadsService, private readonly delivery: DeliveryService) {}
+  private readonly logger = new Logger(VerificationService.name);
+  constructor(private readonly prisma: PrismaService, private readonly uploads: UploadsService, private readonly delivery: DeliveryService, private readonly config: ConfigService) {}
+
+  /**
+   * Delete identity documents and selfies only after a reviewed decision has
+   * exceeded the configured retention period. Pending reviews are never purged.
+   * If any object deletion fails, retain the database references and retry later.
+   */
+  @Cron('0 15 3 * * *')
+  async purgeExpiredVerificationAssets() {
+    const retentionDays = this.config.get<number>('VERIFICATION_ASSET_RETENTION_DAYS', 365);
+    const cutoff = new Date(Date.now() - retentionDays * 24 * 60 * 60_000);
+    const candidates = await this.prisma.verification.findMany({
+      where: {
+        status: { in: [VerificationStatus.VERIFIED, VerificationStatus.REJECTED] },
+        reviewedAt: { not: null, lt: cutoff },
+        OR: [
+          { idAssetUrl: { not: null } },
+          { selfieAssetUrl: { not: null } },
+          { assets: { some: {} } },
+        ],
+      },
+      include: { assets: true },
+      orderBy: { reviewedAt: 'asc' },
+      take: 25,
+    });
+
+    for (const verification of candidates) {
+      const paths = [...new Set([
+        verification.idAssetUrl,
+        verification.selfieAssetUrl,
+        ...verification.assets.map((asset) => asset.url),
+      ].filter((value): value is string => Boolean(value)))];
+      let allDeleted = true;
+      for (const path of paths) {
+        try {
+          await this.uploads.deleteManagedUpload(path);
+        } catch (error) {
+          allDeleted = false;
+          this.logger.error(`verification.retention.delete_failed verificationId=${verification.id} errorType=${error instanceof Error ? error.name : 'Unknown'}`);
+        }
+      }
+      if (!allDeleted) continue;
+
+      await this.prisma.$transaction(async (tx) => {
+        await tx.verificationAsset.deleteMany({ where: { verificationId: verification.id } });
+        await tx.verification.update({
+          where: { id: verification.id },
+          data: { idAssetUrl: null, selfieAssetUrl: null },
+        });
+        await tx.auditEvent.create({
+          data: {
+            userId: verification.userId,
+            action: 'VERIFICATION_ASSETS_PURGED_BY_RETENTION_POLICY',
+            resourceType: 'Verification',
+            resourceId: verification.id,
+            metadata: { retentionDays, deletedAssetCount: paths.length },
+          },
+        });
+      });
+    }
+    return { examined: candidates.length };
+  }
 
   /* ------------------------------- reads ------------------------------- */
 
