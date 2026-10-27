@@ -65,17 +65,24 @@ import { PortfolioModule } from './portfolio/portfolio.module';
           otherwise: Joi.string().default('http://localhost:8081,http://localhost:19006'),
         }),
 
-        STITCH_MODE: Joi.string().valid('mock', 'real').when('NODE_ENV', { is: 'production', then: Joi.valid('real').required(), otherwise: Joi.string().valid('mock', 'real').default('mock')}),
-        STITCH_CLIENT_ID: Joi.string().empty('').when('STITCH_MODE', { is: 'real', then: Joi.required(), otherwise: Joi.optional() }),
-        STITCH_CLIENT_SECRET: Joi.string().empty('').when('STITCH_MODE', { is: 'real', then: Joi.required(), otherwise: Joi.optional() }),
-        STITCH_MERCHANT_ID: Joi.string().empty('').optional(),
-        STITCH_REDIRECT_URI: Joi.string().empty('').uri().when('STITCH_MODE', { is: 'real', then: Joi.required(), otherwise: Joi.optional() }),
-        STITCH_PAYOUTS_ENABLED: Joi.string().valid('true', 'false').default('false'),
-        STITCH_WEBHOOK_SECRET: Joi.string().empty('').when('STITCH_MODE', { is: 'real', then: Joi.required(), otherwise: Joi.optional() }),
-        STITCH_BANK_ID_MAP_JSON: Joi.string().empty('').when('STITCH_PAYOUTS_ENABLED', { is: 'true', then: Joi.required(), otherwise: Joi.optional() }),
-        // Product owner must choose the fee rate explicitly before real payouts are enabled.
-        PLATFORM_FEE_BPS: Joi.number().integer().min(0).max(3000).when('STITCH_PAYOUTS_ENABLED', { is: 'true', then: Joi.required(), otherwise: Joi.optional() }),
-        ADMIN_DUAL_APPROVAL_THRESHOLD_CENTS: Joi.number().integer().min(10000).when('STITCH_PAYOUTS_ENABLED', { is: 'true', then: Joi.required(), otherwise: Joi.optional() }),
+        PAYSTACK_MODE: Joi.string().valid('mock', 'test', 'live').when('NODE_ENV', {
+          is: 'production',
+          then: Joi.valid('test', 'live').required(),
+          otherwise: Joi.string().valid('mock', 'test', 'live').default('mock'),
+        }),
+        PAYSTACK_SECRET_KEY: Joi.string().empty('').when('PAYSTACK_MODE', {
+          is: 'test', then: Joi.string().pattern(/^sk_test_/).required(),
+          otherwise: Joi.when('PAYSTACK_MODE', { is: 'live', then: Joi.string().pattern(/^sk_live_/).required(), otherwise: Joi.optional() }),
+        }),
+        PAYSTACK_CALLBACK_URL: Joi.string().empty('').uri().when('PAYSTACK_MODE', {
+          is: Joi.valid('test', 'live'), then: Joi.required(), otherwise: Joi.optional(),
+        }),
+        PAYSTACK_LIVE_PAYMENTS_ENABLED: Joi.string().valid('true', 'false').default('false').when('PAYSTACK_MODE', {
+          is: 'live', then: Joi.valid('true').required(), otherwise: Joi.optional(),
+        }),
+        // Paystack transfers are deliberately not wired into this release. Never enable payout workers
+        // until recipient verification, dual approval, idempotent transfer submission and reconciliation are tested.
+        PAYSTACK_PAYOUTS_ENABLED: Joi.string().valid('false').default('false'),
         ESCROW_AUTO_RELEASE_HOURS: Joi.number().integer().min(24).max(720).default(72),
         ESCROW_PROOF_REVIEW_HOURS: Joi.number().integer().min(24).max(168).default(48),
         UNPAID_ACCEPTED_JOB_EXPIRY_HOURS: Joi.number().integer().min(1).max(168).default(24),
@@ -92,8 +99,8 @@ import { PortfolioModule } from './portfolio/portfolio.module';
         TWILIO_AUTH_TOKEN: Joi.string().empty('').when('NODE_ENV', { is: 'production', then: Joi.required(), otherwise: Joi.optional() }),
         TWILIO_FROM: Joi.string().empty('').when('NODE_ENV', { is: 'production', then: Joi.required(), otherwise: Joi.optional() }),
 
-        // Canonical internal event signature; external Stitch events are verified with Svix first.
-        PAYMENT_WEBHOOK_SECRET: Joi.string().min(32).when('STITCH_MODE', { is: 'real', then: Joi.required(), otherwise: Joi.optional() }),
+        // Internal signature for canonical Paystack events after raw-body signature and API verification.
+        PAYMENT_WEBHOOK_SECRET: Joi.string().min(32).when('PAYSTACK_MODE', { is: Joi.valid('test', 'live'), then: Joi.required(), otherwise: Joi.optional() }),
 
         UPLOAD_DIR: Joi.string().default('./storage'),
         UPLOAD_SIGNING_SECRET: Joi.string().min(32).when('NODE_ENV', { is: 'production', then: Joi.required(), otherwise: Joi.optional() }),
