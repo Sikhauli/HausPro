@@ -10,7 +10,7 @@ import { EscrowStatus, JobStatus, PaymentStatus, QuoteStatus, Prisma, EscrowTran
 import { createHmac, createHash, timingSafeEqual } from 'crypto';
 import { Cron } from '@nestjs/schedule';
 import { PrismaService } from '../prisma/prisma.service';
-import { StitchService } from './stitch.service';
+import { PaystackService } from './paystack.service';
 import { DeliveryService } from '../delivery/delivery.service';
 
 type ProviderPaymentEvent = {
@@ -81,7 +81,7 @@ const ALREADY_SETTLED_STATUSES: PaymentStatus[] = [
 export class PaymentsService {
   constructor(
     private readonly prisma: PrismaService,
-    private readonly stitch: StitchService,
+    private readonly paystack: PaystackService,
     private readonly config: ConfigService,
     private readonly delivery: DeliveryService,
   ) {}
@@ -102,7 +102,7 @@ export class PaymentsService {
     if (!paymentIntent) {
       try {
         paymentIntent = await this.prisma.paymentIntent.create({
-          data: { jobId: job.id, amountCents: quote.amountCents, currency: quote.currency },
+          data: { jobId: job.id, provider: 'paystack', amountCents: quote.amountCents, currency: quote.currency },
         });
       } catch (error) {
         // A concurrent request may have won the unique(jobId) insert. Reuse that row.
@@ -124,7 +124,7 @@ export class PaymentsService {
     }
     if (paymentIntent.status === PaymentStatus.PAID) throw new ConflictException('Payment is already confirmed');
     if (paymentIntent.status === PaymentStatus.PROCESSING && paymentIntent.checkoutUrl) {
-      return { paymentIntentId: paymentIntent.id, checkout_url: paymentIntent.checkoutUrl, status: paymentIntent.status, mode: this.config.get<string>('STITCH_MODE', 'mock') };
+      return { paymentIntentId: paymentIntent.id, checkout_url: paymentIntent.checkoutUrl, status: paymentIntent.status, mode: this.config.get<string>('PAYSTACK_MODE', 'mock') };
     }
     if (paymentIntent.status === PaymentStatus.PROCESSING) {
       throw new ConflictException('Checkout is already being initialized. Retry shortly.');
@@ -150,14 +150,13 @@ export class PaymentsService {
     }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, maxWait: 5000, timeout: 10000 });
 
     try {
-      const checkout = await this.stitch.createCheckout({
-        paymentIntentId: paymentIntent.id,
+      const checkout = await this.paystack.createCheckout({
         externalReference: attempt.externalReference,
         amountCents: paymentIntent.amountCents,
         currency: paymentIntent.currency,
         payerId: userId,
         payerEmail: job.client.email,
-        payerPhone: job.client.phone || undefined,
+        jobId: job.id,
       });
       const updated = await this.prisma.$transaction(async (tx) => {
         await tx.paymentAttempt.update({ where: { id: attempt.id }, data: { providerReference: checkout.providerReference, checkoutUrl: checkout.checkoutUrl, status: 'PROCESSING' } });
@@ -170,7 +169,7 @@ export class PaymentsService {
     } catch (error) {
       // In real mode the provider may have accepted the request before a timeout.
       // Keep the attempt PROCESSING for reconciliation instead of creating a duplicate.
-      if (this.config.get<string>('STITCH_MODE') !== 'real') {
+      if (this.config.get<string>('PAYSTACK_MODE') === 'mock') {
         await this.prisma.$transaction(async (tx) => {
           await tx.paymentAttempt.updateMany({ where: { id: attempt.id, status: 'PROCESSING' }, data: { status: 'FAILED' } });
           await tx.paymentIntent.updateMany({ where: { id: paymentIntent.id, status: PaymentStatus.PROCESSING, checkoutUrl: null }, data: { status: PaymentStatus.FAILED } });
@@ -214,51 +213,70 @@ export class PaymentsService {
 
   @Cron('*/5 * * * *')
   async reconcilePendingProviderPayments() {
-    if (this.config.get<string>('STITCH_MODE') !== 'real') return;
-    const pending = await this.prisma.paymentIntent.findMany({ where: { provider: 'stitch', status: PaymentStatus.PROCESSING, createdAt: { lt: new Date(Date.now() - 90_000) } }, include: { job: { select: { clientId: true } }, attempts: { orderBy: { attemptNumber: 'desc' }, take: 1 } }, orderBy: { updatedAt: 'asc' }, take: 25 });
+    if (this.config.get<string>('PAYSTACK_MODE', 'mock') === 'mock') return;
+    const pending = await this.prisma.paymentIntent.findMany({
+      where: { provider: 'paystack', status: PaymentStatus.PROCESSING, createdAt: { lt: new Date(Date.now() - 90_000) } },
+      include: { job: { select: { clientId: true } }, attempts: { orderBy: { attemptNumber: 'desc' }, take: 1 } },
+      orderBy: { updatedAt: 'asc' }, take: 25,
+    });
     for (const payment of pending) {
       try {
-        const latestAttempt = payment.attempts[0];
-        const externalReference = latestAttempt?.externalReference || payment.id;
-        const result = await this.stitch.getPaymentRequestByExternalReference(externalReference);
+        const attempt = payment.attempts[0];
+        const reference = attempt?.externalReference || payment.providerReference;
+        if (!reference) continue;
+        const result = await this.paystack.verifyTransaction(reference);
         if (!result) {
-          // Allow retry only after the provider definitively reports that the external
-          // reference does not exist and a conservative reconciliation grace period elapsed.
+          // A missing/temporarily unavailable reference is not evidence of failure.
+          // Only fail after a long grace period and an explicit successful verification response
+          // that confirms the reference does not exist.
           if (Date.now() - payment.updatedAt.getTime() > 30 * 60_000) {
             await this.prisma.$transaction(async (tx) => {
-              if (latestAttempt) await tx.paymentAttempt.updateMany({ where: { id: latestAttempt.id, status: 'PROCESSING' }, data: { status: 'FAILED' } });
-              const failedCount = await tx.paymentIntent.updateMany({ where: { id: payment.id, status: PaymentStatus.PROCESSING }, data: { status: PaymentStatus.FAILED, checkoutUrl: null } });
-              if (failedCount.count) await tx.auditEvent.create({ data: { userId: payment.job.clientId, action: 'PAYMENT_ATTEMPT_NOT_FOUND_AFTER_TIMEOUT', resourceType: 'PaymentIntent', resourceId: payment.id, metadata: { externalReference, ageMs: Date.now() - payment.updatedAt.getTime() } } });
+              if (attempt) await tx.paymentAttempt.updateMany({ where: { id: attempt.id, status: 'PROCESSING' }, data: { status: 'NEEDS_REVIEW' } });
+              await tx.auditEvent.create({ data: {
+                userId: payment.job.clientId, action: 'PAYSTACK_REFERENCE_NOT_VERIFIED_AFTER_TIMEOUT',
+                resourceType: 'PaymentIntent', resourceId: payment.id,
+                metadata: { reference, ageMs: Date.now() - payment.updatedAt.getTime() },
+              } });
             });
           }
           continue;
         }
-        const successful = result.status === 'PaymentInitiationRequestCompleted';
-        const failed = ['PaymentInitiationRequestCancelled', 'PaymentInitiationRequestExpired'].includes(result.status);
-        if (!successful && !failed) {
-          if (result.checkoutUrl) await this.prisma.$transaction(async (tx) => {
-            if (latestAttempt) await tx.paymentAttempt.updateMany({ where: { id: latestAttempt.id, status: 'PROCESSING' }, data: { providerReference: result.providerReference, checkoutUrl: result.checkoutUrl } });
-            await tx.paymentIntent.updateMany({ where: { id: payment.id, status: PaymentStatus.PROCESSING }, data: { providerReference: result.providerReference, checkoutUrl: result.checkoutUrl } });
-          });
+        if (result.reference !== reference) continue;
+        const status = String(result.status || '').toLowerCase();
+        const successful = status === 'success';
+        const failed = ['failed', 'abandoned'].includes(status);
+        if (!successful && !failed) continue;
+        if (successful && (result.amount !== payment.amountCents || String(result.currency).toUpperCase() !== payment.currency.toUpperCase())) {
+          await this.prisma.auditEvent.create({ data: {
+            userId: payment.job.clientId, action: 'PAYSTACK_VERIFICATION_MISMATCH',
+            resourceType: 'PaymentIntent', resourceId: payment.id,
+            metadata: { reference, expectedAmountCents: payment.amountCents, actualAmount: result.amount, expectedCurrency: payment.currency, actualCurrency: result.currency },
+          } });
           continue;
         }
-        const canonical = { eventId: `reconcile_${externalReference}_${result.status}`, type: successful ? 'payment.succeeded' : 'payment.failed', data: {
-          paymentIntentId: payment.id, providerReference: result.providerReference,
-          ...(result.amountCents ? { amountCents: result.amountCents } : {}), ...(result.currency ? { currency: result.currency } : {}), status: result.status,
-        } };
+        const canonical = {
+          eventId: `reconcile_${reference}_${status}`,
+          type: successful ? 'payment.succeeded' : 'payment.failed',
+          data: {
+            externalReference: reference, providerReference: reference,
+            ...(Number.isSafeInteger(result.amount) ? { amountCents: result.amount } : {}),
+            ...(result.currency ? { currency: result.currency } : {}), status,
+          },
+        };
         const raw = Buffer.from(JSON.stringify(canonical));
         const secret = this.config.get<string>('PAYMENT_WEBHOOK_SECRET');
         if (!secret) continue;
         await this.handleProviderWebhook(raw, createHmac('sha256', secret).update(raw).digest('hex'));
-      } catch (error) {
-        // A reconciliation error is not a payment failure. Retry next interval and keep the funds locked.
+      } catch {
+        // Provider timeouts and ambiguous responses are not payment failures.
+        // Keep funds locked and retry reconciliation on the next interval.
       }
     }
   }
 
   /**
-   * Generic HMAC webhook contract. A real Stitch adapter must map Stitch's documented
-   * event/signature format to this canonical event before enabling STITCH_MODE=real.
+   * Internal canonical HMAC contract. The external Paystack signature is verified
+   * against the raw request body before the webhook controller creates this event.
    */
   async handleProviderWebhook(rawBody: Buffer | undefined, signature: string | undefined) {
     const secret = this.config.get<string>('PAYMENT_WEBHOOK_SECRET');
@@ -302,7 +320,7 @@ export class PaymentsService {
     try {
       return await this.prisma.$transaction(async (tx) => {
         await tx.providerWebhookEvent.create({
-          data: { provider: 'stitch', eventId: event.eventId, eventType: event.type, payloadHash, status: 'RECEIVED' },
+          data: { provider: 'paystack', eventId: event.eventId, eventType: event.type, payloadHash, status: 'RECEIVED' },
         });
         let attempt = event.data.providerReference
           ? await tx.paymentAttempt.findUnique({ where: { providerReference: event.data.providerReference } })
@@ -331,19 +349,19 @@ export class PaymentsService {
             : await tx.paymentAttempt.findFirst({ where: { paymentIntentId: payment.id, providerReference: null, status: 'PROCESSING' }, orderBy: { attemptNumber: 'desc' } });
           if (pendingAttempt) attempt = await tx.paymentAttempt.update({ where: { id: pendingAttempt.id }, data: { providerReference: event.data.providerReference } });
         }
-        if (attempt) await tx.providerWebhookEvent.update({ where: { provider_eventId: { provider: 'stitch', eventId: event.eventId } }, data: { paymentAttemptId: attempt.id } });
+        if (attempt) await tx.providerWebhookEvent.update({ where: { provider_eventId: { provider: 'paystack', eventId: event.eventId } }, data: { paymentAttemptId: attempt.id } });
         if (attempt && payment.attempts[0] && attempt.id !== payment.attempts[0].id && event.type === 'payment.failed') {
           await tx.paymentAttempt.update({ where: { id: attempt.id }, data: { status: 'FAILED' } });
-          await tx.providerWebhookEvent.update({ where: { provider_eventId: { provider: 'stitch', eventId: event.eventId } }, data: { status: 'PROCESSED', processedAt: new Date() } });
+          await tx.providerWebhookEvent.update({ where: { provider_eventId: { provider: 'paystack', eventId: event.eventId } }, data: { status: 'PROCESSED', processedAt: new Date() } });
           return { received: true, ignored: true, eventId: event.eventId };
         }
         if (attempt && payment.attempts[0] && attempt.id !== payment.attempts[0].id && event.type === 'payment.succeeded') {
           await tx.paymentAttempt.update({ where: { id: attempt.id }, data: { status: 'NEEDS_REVIEW' } });
-          await tx.providerWebhookEvent.update({ where: { provider_eventId: { provider: 'stitch', eventId: event.eventId } }, data: { status: 'NEEDS_REVIEW', processedAt: new Date(), failureReason: 'Success arrived for an older checkout attempt' } });
+          await tx.providerWebhookEvent.update({ where: { provider_eventId: { provider: 'paystack', eventId: event.eventId } }, data: { status: 'NEEDS_REVIEW', processedAt: new Date(), failureReason: 'Success arrived for an older checkout attempt' } });
           await tx.auditEvent.create({ data: { userId: payment.job.clientId, action: 'LATE_SUCCESS_FROM_OLDER_PAYMENT_ATTEMPT', resourceType: 'PaymentIntent', resourceId: payment.id, metadata: { eventId: event.eventId, attemptId: attempt.id, latestAttemptId: payment.attempts[0].id, providerReference: event.data.providerReference } } });
           return { received: true, needsReview: true, eventId: event.eventId };
         }
-        if (payment.provider !== 'stitch') throw new ConflictException('Webhook provider does not match payment provider');
+        if (payment.provider !== 'paystack') throw new ConflictException('Webhook provider does not match payment provider');
         if (!attempt && event.data.providerReference && payment.providerReference && payment.providerReference !== event.data.providerReference) {
           throw new ConflictException('Provider reference does not match the payment intent');
         }
@@ -369,7 +387,7 @@ export class PaymentsService {
         if (event.type !== 'payment.failed' && payment.status === PaymentStatus.CANCELLED) {
           if (attempt) await tx.paymentAttempt.update({ where: { id: attempt.id }, data: { status: 'NEEDS_REVIEW' } });
           await tx.providerWebhookEvent.update({
-            where: { provider_eventId: { provider: 'stitch', eventId: event.eventId } },
+            where: { provider_eventId: { provider: 'paystack', eventId: event.eventId } },
             data: { status: 'NEEDS_REVIEW', processedAt: new Date() },
           });
           await tx.auditEvent.create({
@@ -378,7 +396,7 @@ export class PaymentsService {
               action: 'LATE_PAYMENT_AFTER_CANCELLATION',
               resourceType: 'PaymentIntent',
               resourceId: payment.id,
-              metadata: { provider: 'stitch', eventId: event.eventId, providerReference: event.data.providerReference || null, amountCents: payment.amountCents, currency: payment.currency },
+              metadata: { provider: 'paystack', eventId: event.eventId, providerReference: event.data.providerReference || null, amountCents: payment.amountCents, currency: payment.currency },
             },
           });
           return { received: true, needsReview: true, eventId: event.eventId };
@@ -388,7 +406,7 @@ export class PaymentsService {
         const acceptedQuote = payment.job.quotes.find((q) => q.status === 'ACCEPTED');
         if (event.type === 'payment.succeeded' && payment.status === PaymentStatus.FAILED) {
           if (attempt) await tx.paymentAttempt.update({ where: { id: attempt.id }, data: { status: 'NEEDS_REVIEW' } });
-          await tx.providerWebhookEvent.update({ where: { provider_eventId: { provider: 'stitch', eventId: event.eventId } }, data: { status: 'NEEDS_REVIEW', processedAt: new Date(), failureReason: 'Success arrived after the payment was locally marked failed' } });
+          await tx.providerWebhookEvent.update({ where: { provider_eventId: { provider: 'paystack', eventId: event.eventId } }, data: { status: 'NEEDS_REVIEW', processedAt: new Date(), failureReason: 'Success arrived after the payment was locally marked failed' } });
           await tx.auditEvent.create({ data: { userId: payment.job.clientId, action: 'LATE_PAYMENT_SUCCESS_AFTER_FAILURE', resourceType: 'PaymentIntent', resourceId: payment.id, metadata: { eventId: event.eventId, providerReference: event.data.providerReference || null, amountCents: payment.amountCents, currency: payment.currency } } });
           return { received: true, needsReview: true, eventId: event.eventId };
         }
@@ -439,12 +457,12 @@ export class PaymentsService {
           });
           await appendCaptureLedger(tx, payment, escrow.id);
           if (!wasAlreadyPaid) {
-            await this.delivery.enqueueNotification(tx, payment.job.clientId, 'PAYMENT_FUNDED', 'Payment confirmed and escrow funded', `Your payment for ${payment.job.title} was confirmed by Stitch. The job can now proceed.`, { jobId: payment.jobId, escrowId: escrow.id, paymentIntentId: payment.id });
+            await this.delivery.enqueueNotification(tx, payment.job.clientId, 'PAYMENT_FUNDED', 'Payment confirmed and escrow funded', `Your payment for ${payment.job.title} was confirmed by Paystack. The job can now proceed.`, { jobId: payment.jobId, escrowId: escrow.id, paymentIntentId: payment.id });
             await this.delivery.enqueueNotification(tx, acceptedQuote.proId, 'JOB_FUNDED', 'A job is funded and ready', `The client payment for ${payment.job.title} was confirmed. You can now start the job and submit completion proof when finished.`, { jobId: payment.jobId, escrowId: escrow.id, paymentIntentId: payment.id });
           }
         }
         await tx.providerWebhookEvent.update({
-          where: { provider_eventId: { provider: 'stitch', eventId: event.eventId } },
+          where: { provider_eventId: { provider: 'paystack', eventId: event.eventId } },
           data: { status: 'PROCESSED', processedAt: new Date() },
         });
         await tx.auditEvent.create({
@@ -453,7 +471,7 @@ export class PaymentsService {
             action: 'PAYMENT_WEBHOOK_PROCESSED',
             resourceType: 'PaymentIntent',
             resourceId: payment.id,
-            metadata: { provider: 'stitch', eventId: event.eventId, eventType: event.type, payloadHash, amountCents: payment.amountCents, currency: payment.currency },
+            metadata: { provider: 'paystack', eventId: event.eventId, eventType: event.type, payloadHash, amountCents: payment.amountCents, currency: payment.currency },
           },
         });
         if (event.type !== 'payment.failed' && acceptedQuote) {
@@ -472,7 +490,7 @@ export class PaymentsService {
     } catch (error: any) {
       if (error?.code === 'P2002') {
         const existing = await this.prisma.providerWebhookEvent.findUnique({
-          where: { provider_eventId: { provider: 'stitch', eventId: event.eventId } },
+          where: { provider_eventId: { provider: 'paystack', eventId: event.eventId } },
         });
         if (existing && existing.payloadHash !== payloadHash) {
           throw new ConflictException('Webhook event ID was reused with a different payload');
@@ -511,8 +529,8 @@ export class PaymentsService {
    * It is deliberately unavailable in production and verifies ownership.
    */
   async mockConfirm(userId: string, id: string) {
-    if (this.config.get<string>('NODE_ENV') === 'production' || this.config.get<string>('STITCH_MODE') !== 'mock') {
-      throw new ForbiddenException('Mock payments are disabled unless STITCH_MODE=mock');
+    if (this.config.get<string>('NODE_ENV') === 'production' || this.config.get<string>('PAYSTACK_MODE') !== 'mock') {
+      throw new ForbiddenException('Mock payments are disabled unless PAYSTACK_MODE=mock');
     }
 
     const payment = await this.prisma.paymentIntent.findUnique({
