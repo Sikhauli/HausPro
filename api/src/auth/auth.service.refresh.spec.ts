@@ -136,4 +136,22 @@ describe('AuthService.refresh', () => {
       expect.objectContaining({ familyId: 'fam-1' }),
     );
   });
+
+  it('revokes the refresh-token family on logout', async () => {
+    refreshRepo.findByHash.mockResolvedValue({
+      id: 'rt-logout', userId: 'u1', familyId: 'fam-logout',
+      tokenHash: 'hash(raw-token)', consumedAt: null, revokedAt: null,
+      expiresAt: new Date(Date.now() + 1e9),
+    } as any);
+    await svc.logout('raw-token', undefined);
+    expect(refreshRepo.findByHash).toHaveBeenCalledWith('hash(raw-token)');
+    expect(refreshRepo.revokeFamily).toHaveBeenCalledWith('fam-logout', 'logout');
+  });
+
+  it('revokes every refresh-token family on hard logout', async () => {
+    refreshRepo.revokeAllForUser.mockResolvedValue(3);
+    await svc.logout(undefined, 'u1');
+    expect(refreshRepo.revokeAllForUser).toHaveBeenCalledWith('u1', 'logout');
+  });
+
 });
