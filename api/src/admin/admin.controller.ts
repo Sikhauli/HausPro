@@ -27,6 +27,11 @@ export class AdminController {
   @Post('mfa/verify') @SkipAdminMfa() @Throttle({ default: { limit: 5, ttl: 60_000 } })
   verifyMfa(@CurrentUser()u:any,@Body()d:AdminMfaCodeDto){return this.mfa.verify(u.sub,d.code)}
   @Get('dashboard') dashboard(@CurrentUser()u:any){return this.service.dashboard(u.sub)}
+  @Get('analytics') analytics(@CurrentUser()u:any, @Query('days') days='30') {
+    const parsed = Number(days);
+    const safeDays = Number.isSafeInteger(parsed) ? Math.min(Math.max(parsed, 7), 90) : 30;
+    return this.service.analytics(u.sub, safeDays);
+  }
   @Get('users') users(@CurrentUser()u:any){return this.service.users(u.sub)}
   @Get('jobs') jobs(@CurrentUser()u:any){return this.service.jobs(u.sub)}
   @Get('verifications') verifications(@CurrentUser()u:any){return this.service.verifications(u.sub)}
