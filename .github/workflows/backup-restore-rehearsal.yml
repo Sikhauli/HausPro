@@ -54,8 +54,12 @@ jobs:
         run: npx prisma migrate deploy
       - name: Seed a disposable restore-check record and create target database
         run: |
-          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c 'CREATE DATABASE hauspro_restore_test;'
-          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c 'INSERT INTO "User" ("id", "email", "passwordHash", "role", "updatedAt") VALUES (''00000000-0000-4000-8000-000000000001'', ''restore-rehearsal@example.invalid'', ''not-a-real-password-hash'', ''CLIENT'', now()) ON CONFLICT ("email") DO NOTHING;'
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE DATABASE hauspro_restore_test;
+          INSERT INTO "User" ("id", "email", "passwordHash", "role", "updatedAt")
+          VALUES ('00000000-0000-4000-8000-000000000001', 'restore-rehearsal@example.invalid', 'not-a-real-password-hash', 'CLIENT', now())
+          ON CONFLICT ("email") DO NOTHING;
+          SQL
       - name: Generate ephemeral backup encryption identity
         shell: bash
         run: |
