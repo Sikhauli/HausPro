@@ -15,6 +15,7 @@ import { secureSession } from '../core/storage/secureSession';
 import { onSessionExpired } from '../lib/sessionEvents';
 import { Platform } from 'react-native';
 import { typedApi } from '../core/api/client';
+import { queryClient } from '../core/query/client';
 
 const AuthContext = createContext(undefined);
 
@@ -68,6 +69,10 @@ export function AuthProvider({ children }) {
 
       const nextUser = normalizeUser(response?.data);
 
+      // Job, chat, and payment queries contain private data. Do not reuse them
+      // after logout, session expiry, or switching to a different account.
+      if (userRef.current?.id !== nextUser?.id) queryClient.clear();
+
       setUser(nextUser);
       setStatus(nextUser ? 'authenticated' : 'unauthenticated');
 
@@ -79,6 +84,7 @@ export function AuthProvider({ children }) {
       }
 
       if (error?.status === 401 || error?.status === 403) {
+        queryClient.clear();
         await secureSession.clear();
         setUser(null);
         setStatus('unauthenticated');
@@ -101,6 +107,7 @@ export function AuthProvider({ children }) {
     loadUser();
     const unsubscribe = onSessionExpired(() => {
       requestIdRef.current += 1;
+      queryClient.clear();
       setUser(null);
       setStatus('unauthenticated');
     });
@@ -119,6 +126,7 @@ export function AuthProvider({ children }) {
   const signOut = useCallback(async () => {
     // Invalidate any pending / stale request first.
     requestIdRef.current += 1;
+    queryClient.clear();
 
     try {
       if (user && ['ios', 'android'].includes(Platform.OS)) {
