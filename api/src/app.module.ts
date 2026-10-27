@@ -55,6 +55,10 @@ import { DistributedRateLimitMiddleware } from './common/distributed-rate-limit.
         SWAGGER_ENABLED: Joi.boolean().when('NODE_ENV', { is: 'production', then: Joi.valid(false).default(false), otherwise: Joi.boolean().default(true)}),
 
         DATABASE_URL: Joi.string().required(),
+        // Per-process pool budget. Multiply by max API replicas before selecting the PostgreSQL tier.
+        DATABASE_POOL_CONNECTION_LIMIT: Joi.number().integer().min(1).max(100).default(10),
+        DATABASE_POOL_TIMEOUT_SECONDS: Joi.number().integer().min(1).max(120).default(10),
+        DATABASE_CONNECT_TIMEOUT_SECONDS: Joi.number().integer().min(1).max(120).default(10),
 
         JWT_SECRET: Joi.string().min(32).required(),
         JWT_EXPIRES_IN: Joi.string().default('15m'),
