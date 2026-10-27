@@ -74,7 +74,7 @@ export class DistributedRateLimitMiddleware implements NestMiddleware {
 
     // Provider webhooks have independent HMAC verification, provider-side verification,
     // and idempotent event handling. Do not share the client mutation quota with Paystack.
-    if (/^\\/payments\\/webhooks(?:\\/|$)/i.test(normalizedPath)) return null;
+    if (/^\/payments\/webhooks(?:\/|$)/i.test(normalizedPath)) return null;
 
     if (
       verb !== 'GET' && verb !== 'HEAD' && verb !== 'OPTIONS' &&
