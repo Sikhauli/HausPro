@@ -59,7 +59,7 @@ export class VerifyNowService {
     try {
       idDocument = await this.requestDocumentCheck(apiKey, mode, front, back);
       const doc = idDocument.results?.id_verification ?? idDocument.results?.document_verification ?? {};
-      const extractedId = String(doc.document_number ?? doc.id_number ?? doc.IDNumber ?? '').replace(/\\D/g, '');
+      const extractedId = String(doc.document_number ?? doc.id_number ?? doc.IDNumber ?? '').replace(/\D/g, '');
       if (extractedId && extractedId !== idNumber) {
         throw new BadRequestException('The ID number on your document does not match the number entered. Check the number or retake your photos.');
       }
