@@ -60,12 +60,12 @@ export default function AdminAnalyticsScreen() {
       </View> :
       <>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between' }}>
-          <Metric label="Total users" value={summary.totalUsers ?? 0} theme={theme} />
-          <Metric label="Total jobs" value={summary.totalJobs ?? 0} theme={theme} />
-          <Metric label="Successful payments" value={summary.paidPayments ?? 0} theme={theme} />
+          <Metric label="Total users" value={summary?.totalUsers ?? 0} theme={theme} />
+          <Metric label="Total jobs" value={summary?.totalJobs ?? 0} theme={theme} />
+          <Metric label="Successful payments" value={summary?.paidPayments ?? 0} theme={theme} />
           <Metric label="Paid volume" value="By currency ↓" theme={theme} />
-          <Metric label="Pending verifications" value={summary.pendingVerifications ?? 0} theme={theme} />
-          <Metric label="Open disputes" value={summary.openDisputes ?? 0} theme={theme} />
+          <Metric label="Pending verifications" value={summary?.pendingVerifications ?? 0} theme={theme} />
+          <Metric label="Open disputes" value={summary?.openDisputes ?? 0} theme={theme} />
         </View>
         <View style={{ padding: 14, borderRadius: 14, borderWidth: 1, borderColor: theme.border, backgroundColor: theme.surface, marginTop: 2 }}>
           <Text style={{ color: theme.text, fontWeight: '800' }}>Daily activity</Text>
