@@ -6,7 +6,7 @@ import { useTheme } from '../../src/theme/theme';
 import { typedApi } from '../../src/core/api/client';
 
 type Trend = { date: string; newUsers: number; newJobs: number; paidPayments: number; grossVolumeCents: number };
-type CountRow = { status?: string; role?: string; count: number; amountCents?: number };
+type CountRow = { status?: string; role?: string; currency?: string; count: number; amountCents?: number };
 
 function money(cents: number, currency = 'ZAR') {
   return new Intl.NumberFormat('en-ZA', { style: 'currency', currency, maximumFractionDigits: 0 }).format((cents || 0) / 100);
@@ -22,9 +22,9 @@ function Breakdown({ title, rows, theme, amount = false }: { title: string; rows
     <Text style={{ color: theme.text, fontWeight: '800', marginBottom: 10 }}>{title}</Text>
     {!rows.length ? <Text style={{ color: theme.muted }}>No data for this period.</Text> : rows.map((row, index) =>
       <View key={String(row.status || row.role || index)} style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 8, borderTopWidth: index ? 1 : 0, borderTopColor: theme.border }}>
-        <Text style={{ color: theme.muted, flex: 1, fontSize: 12 }}>{(row.status || row.role || 'Unknown').replace(/_/g, ' ')}</Text>
+        <Text style={{ color: theme.muted, flex: 1, fontSize: 12 }}>{(row.status || row.role || row.currency || 'Unknown').replace(/_/g, ' ')}</Text>
         <Text style={{ color: theme.text, fontWeight: '700', fontSize: 12 }}>{row.count}</Text>
-        {amount && <Text style={{ color: theme.text, marginLeft: 10, fontSize: 12 }}>{money(row.amountCents || 0)}</Text>}
+        {amount && <Text style={{ color: theme.text, marginLeft: 10, fontSize: 12 }}>{money(row.amountCents || 0, row.currency || 'ZAR')}</Text>}
       </View>
     )}
   </View>;
@@ -64,7 +64,7 @@ export default function AdminAnalyticsScreen() {
           <Metric label="Total users" value={summary.totalUsers ?? 0} theme={theme} />
           <Metric label="Total jobs" value={summary.totalJobs ?? 0} theme={theme} />
           <Metric label="Successful payments" value={summary.paidPayments ?? 0} theme={theme} />
-          <Metric label="Gross paid volume" value={money(summary.grossVolumeCents ?? 0)} theme={theme} />
+          <Metric label="Paid volume" value="By currency ↓" theme={theme} />
           <Metric label="Pending verifications" value={summary.pendingVerifications ?? 0} theme={theme} />
           <Metric label="Open disputes" value={summary.openDisputes ?? 0} theme={theme} />
         </View>
@@ -83,8 +83,8 @@ export default function AdminAnalyticsScreen() {
         </View>
         <Breakdown title="Users by role" rows={data.usersByRole ?? []} theme={theme} />
         <Breakdown title="Jobs by status" rows={data.jobsByStatus ?? []} theme={theme} />
-        <Breakdown title="Payments by status" rows={data.paymentsByStatus ?? []} theme={theme} amount />
-        <Breakdown title="Escrows by status" rows={data.escrowsByStatus ?? []} theme={theme} amount />
+        <Breakdown title="Payments by status" rows={data.paymentsByStatus ?? []} theme={theme} />
+        <Breakdown title="Escrows by status" rows={data.escrowsByStatus ?? []} theme={theme} />
         <Breakdown title="Disputes by status" rows={data.disputesByStatus ?? []} theme={theme} />
         <Breakdown title="Paid volume by currency" rows={data.paidVolumeByCurrency ?? []} theme={theme} amount />
         <Text style={{ color: theme.muted, fontSize: 10, marginTop: 16 }}>Generated {data.generatedAt ? new Date(data.generatedAt).toLocaleString() : '—'}. Financial figures are based on recorded paid payment intents and are not a substitute for provider settlement reconciliation.</Text>
