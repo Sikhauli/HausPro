@@ -11,7 +11,7 @@ import { VerifyNowService } from './verifynow.service';
 class OtpDto { @IsString() code!:string; }
 class SubmitDto { @IsArray() @IsString({each:true}) skills!:string[]; }
 class AssetDto { @IsEnum(VerificationAssetKind) kind!:VerificationAssetKind; @IsOptional() @IsString() @IsIn(['front','back']) side?:'front'|'back'; @IsOptional() @IsString() uri?:string; }
-class VerifyNowDto { @IsString() @Matches(/^\\d{13}$/) @MaxLength(13) idNumber!:string; }
+class VerifyNowDto { @IsString() @Matches(/^\d{13}$/) @MaxLength(13) idNumber!:string; }
 
 const imageFilter = (_r: unknown, file: Express.Multer.File, cb: (error: Error | null, acceptFile: boolean) => void) => {
   const allowed = new Set(['image/jpeg','image/png','image/webp']);
