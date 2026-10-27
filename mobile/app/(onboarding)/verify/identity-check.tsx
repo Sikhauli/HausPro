@@ -87,9 +87,9 @@ export default function IdentityCheck() {
   }, [complete, idNumber, photos, router]);
 
   return (
-    <View style={[styles.root,{backgroundColor:C.background}]}>
+    <View style={[styles.root,{backgroundColor:C.bg}]}>
       <LinearGradient
-        colors={isDark ? [C.primary,'#0B1220'] : [C.primary, C.primaryDark || C.primary]}
+        colors={isDark ? [C.primary,'#0B1220'] : [C.primary, C.primaryDeep || C.primary]}
         start={{x:0,y:0}} end={{x:1,y:1}}
         style={[styles.hero,{paddingTop:insets.top+14}]}
       >
