@@ -45,7 +45,7 @@ age --decrypt --identity "$BACKUP_AGE_IDENTITY_FILE" "$backup_file" |
 count_table() {
   psql "$1" -Atqc "SELECT count(*) FROM \"$2\""
 }
-for table in User Job PaymentIntent EscrowTransaction LedgerEntry; do
+for table in User ScheduledJobLock AdminMfaRecoveryCode Profile PasswordResetCode RefreshToken Verification VerificationAsset Job Quote JobAsset PortfolioItem PaymentIntent PaymentAttempt EscrowTransaction Proof Dispute BankAccount Notification Chat ChatParticipant Message NotificationPreference SupportTicket SupportTicketMessage Activity AuditEvent IdempotencyKey LedgerReconciliationSnapshot LedgerEntry PayoutTransfer RefundTransfer NotificationOutbox PhoneOtpCode PushDeviceToken ProviderWebhookEvent; do
   source_count="$(count_table "$SOURCE_DATABASE_URL" "$table")"
   restore_count="$(count_table "$RESTORE_DATABASE_URL" "$table")"
   if [[ "$source_count" != "$restore_count" ]]; then
