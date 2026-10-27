@@ -48,6 +48,26 @@ export type AdminUser = { id:string; email:string; username?:string|null; role:R
 export type AdminJob = Job & { client?:Pick<User,'id'|'email'|'username'>; quotes?:Quote[]; escrow?:unknown };
 export type AdminVerification = Verification & { user?:User; assets?:Array<{id:string;kind:string;url:string}> };
 export type AdminReport = { id:string; jobId:string; openedById:string; reason:string; status:string; resolutionNote?:string|null; createdAt:string; job?:Job };
+
+export type AdminAnalyticsTrend = { date: string; newUsers: number; newJobs: number; paidPayments: number };
+export type AdminAnalyticsResponse = {
+  generatedAt: string;
+  periodDays: number;
+  summary: {
+    totalUsers: number;
+    totalJobs: number;
+    paidPayments: number;
+    pendingVerifications: number;
+    openDisputes: number;
+  };
+  trends: AdminAnalyticsTrend[];
+  usersByRole: Array<{ role: string; count: number }>;
+  jobsByStatus: Array<{ status: string; count: number }>;
+  paymentsByStatus: Array<{ status: string; count: number }>;
+  escrowsByStatus: Array<{ status: string; count: number }>;
+  disputesByStatus: Array<{ status: string; count: number }>;
+  paidVolumeByCurrency: Array<{ currency: string; count: number; amountCents: number }>;
+};
 export type SupportTicketMessage = { id:string; ticketId:string; authorId:string; body:string; internal?:boolean; createdAt:string; author?:{id:string;role:string;profile?:{fullName?:string|null}|null} };
 export type SupportTicket = { id:string; requesterId:string; subject:string; category:string; priority:'LOW'|'NORMAL'|'HIGH'; status:'OPEN'|'IN_PROGRESS'|'WAITING_ON_USER'|'RESOLVED'|'CLOSED'; createdAt:string; updatedAt:string; closedAt?:string|null; messages?:SupportTicketMessage[]; _count?:{messages:number} };
 
@@ -273,7 +293,7 @@ export const typedApi = {
     mfaVerify: async (code: string): Promise<{ mfaToken: string; expiresInSeconds: number }> =>
       unwrap(await apiFetch('/admin/mfa/verify', { method: 'POST', body: JSON.stringify({ code }) })),
     dashboard: async () => unwrap(await apiFetch('/admin/dashboard')),
-    analytics: async (days = 30) => unwrap(await apiFetch(`/admin/analytics?days=${encodeURIComponent(String(days))}`)),
+    analytics: async (days = 30): Promise<AdminAnalyticsResponse> => unwrap(await apiFetch<AdminAnalyticsResponse>(`/admin/analytics?days=${encodeURIComponent(String(days))}`)),
     users: async (): Promise<AdminUser[]> => unwrap(await apiFetch('/admin/users')),
     jobs: async (): Promise<AdminJob[]> => unwrap(await apiFetch('/admin/jobs')),
     verifications: async (): Promise<AdminVerification[]> => unwrap(await apiFetch('/admin/verifications')),
