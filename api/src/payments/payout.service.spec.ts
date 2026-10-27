@@ -87,4 +87,28 @@ describe('PayoutService release guard', () => {
     expect(prisma.payoutTransfer.findMany).not.toHaveBeenCalled();
   });
 
-});
+
+  it('reconciles ledger aggregates in PostgreSQL and caps journal details', async () => {
+    const prisma = {
+      $queryRaw: jest.fn()
+        .mockResolvedValueOnce([{ ownerToken: 'test-owner' }])
+        .mockResolvedValueOnce([{ currency: 'ZAR', debits: 30000n, credits: 30000n }])
+        .mockResolvedValueOnce([{ journalId: 'bad-journal', currency: 'ZAR', debits: 12000n, credits: 11000n }]),
+      $executeRaw: jest.fn().mockResolvedValue(1),
+      ledgerReconciliationSnapshot: { upsert: jest.fn().mockResolvedValue({}) },
+    } as any;
+    const service = new PayoutService(prisma, {} as any, {} as any, { get: (_key: string, fallback?: string) => fallback } as any, {} as any, {} as any);
+
+    await service.refreshLedgerReconciliationSnapshot();
+
+    expect(prisma.ledgerReconciliationSnapshot.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: 'global' },
+      create: expect.objectContaining({
+        byCurrency: { ZAR: { debits: 30000, credits: 30000, balanced: true } },
+        unbalancedJournals: [{ journalId: 'bad-journal', currency: 'ZAR', debits: 12000, credits: 11000, differenceCents: 1000 }],
+      }),
+    }));
+    const aggregationSql = prisma.$queryRaw.mock.calls.slice(1).map((call: unknown[]) => String(call[0]?.toString?.() || call[0]));
+    expect(aggregationSql.some((query: string) => query.includes('GROUP BY "journalId", "currency"') && query.includes('LIMIT 100'))).toBe(true);
+  });
+\n});\n
