@@ -18,6 +18,8 @@ model User {
   phone            String?             @unique
   username         String?             @unique
   passwordHash     String
+  adminMfaSecretEncrypted String?
+  adminMfaEnabledAt DateTime?
   role             Role                @default(CLIENT)
   roleChosenAt     DateTime?
   createdAt        DateTime            @default(now())
@@ -46,6 +48,18 @@ model User {
   notificationOutbox    NotificationOutbox[]
   phoneOtpCodes         PhoneOtpCode[]
   pushDeviceTokens      PushDeviceToken[]
+  adminMfaRecoveryCodes AdminMfaRecoveryCode[]
+}
+
+model AdminMfaRecoveryCode {
+  id        String    @id @default(uuid())
+  userId    String
+  codeHash  String    @unique
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, usedAt])
 }
 
 model Profile {

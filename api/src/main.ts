@@ -56,7 +56,7 @@ async function bootstrap(): Promise<void> {
     origin: configuredOrigins.length ? configuredOrigins : false,
     credentials: true,
     methods: ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization', 'X-Correlation-Id', 'Idempotency-Key', 'X-Request-Id'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'X-Correlation-Id', 'Idempotency-Key', 'X-Request-Id', 'X-Admin-MFA-Token'],
     exposedHeaders: ['X-Correlation-Id'],
   });
 

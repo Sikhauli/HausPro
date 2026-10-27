@@ -1,17 +1,31 @@
 import { Body, Controller, Get, Param, Patch, Post, Query, UseGuards } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
 import { IsEnum, IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
 import { Role, VerificationStatus } from '@prisma/client';
 import { CurrentUser, JwtGuard, Roles, RolesGuard } from '../common/auth';
 import { AdminService } from './admin.service';
 import { PayoutService } from '../payments/payout.service';
+import { AdminMfaGuard, SkipAdminMfa } from './admin-mfa.guard';
+import { AdminMfaService } from './admin-mfa.service';
 
 class ReviewVerificationDto { @IsEnum(VerificationStatus) status!:VerificationStatus; @IsOptional() @IsString() reason?:string; }
 class RoleDto { @IsEnum(Role) role!:Role; }
 class ReviewDisputeDto { @IsString() @MinLength(5) @MaxLength(1000) note!: string; }
+class AdminMfaSetupDto { @IsString() @MinLength(8) @MaxLength(128) currentPassword!: string; }
+class AdminMfaCodeDto { @IsString() @MinLength(6) @MaxLength(64) code!: string; }
 
-@Controller('admin') @UseGuards(JwtGuard,RolesGuard) @Roles(Role.ADMIN)
+@Controller('admin') @UseGuards(JwtGuard,RolesGuard,AdminMfaGuard) @Roles(Role.ADMIN)
 export class AdminController {
-  constructor(private readonly service:AdminService, private readonly payouts:PayoutService){}
+  constructor(private readonly service:AdminService, private readonly payouts:PayoutService, private readonly mfa:AdminMfaService){}
+
+  @Post('mfa/setup') @SkipAdminMfa()
+  setupMfa(@CurrentUser()u:any,@Body()d:AdminMfaSetupDto){return this.mfa.setup(u.sub,d.currentPassword)}
+
+  @Post('mfa/enable') @SkipAdminMfa()
+  enableMfa(@CurrentUser()u:any,@Body()d:AdminMfaCodeDto){return this.mfa.enable(u.sub,d.code)}
+
+  @Post('mfa/verify') @SkipAdminMfa() @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  verifyMfa(@CurrentUser()u:any,@Body()d:AdminMfaCodeDto){return this.mfa.verify(u.sub,d.code)}
   @Get('dashboard') dashboard(@CurrentUser()u:any){return this.service.dashboard(u.sub)}
   @Get('users') users(@CurrentUser()u:any){return this.service.users(u.sub)}
   @Get('jobs') jobs(@CurrentUser()u:any){return this.service.jobs(u.sub)}

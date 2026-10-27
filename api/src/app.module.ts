@@ -106,6 +106,11 @@ import { PortfolioModule } from './portfolio/portfolio.module';
         UPLOAD_DIR: Joi.string().default('./storage'),
         UPLOAD_SIGNING_SECRET: Joi.string().min(32).when('NODE_ENV', { is: 'production', then: Joi.required(), otherwise: Joi.optional() }),
         BANK_ENCRYPTION_KEY: Joi.string().min(32).required(),
+        ADMIN_MFA_ENCRYPTION_KEY: Joi.string().min(32).when('NODE_ENV', { is: 'production', then: Joi.required(), otherwise: Joi.optional() }),
+        ADMIN_MFA_REQUIRED: Joi.string().valid('true', 'false').when('NODE_ENV', {
+          is: 'production', then: Joi.valid('true').default('true'),
+          otherwise: Joi.string().valid('true', 'false').default('false'),
+        }),
         REQUEST_BODY_LIMIT: Joi.string().default('1mb'),
         // Opt-in Prisma query timing. Logs duration/target only, never SQL parameters.
         DB_QUERY_METRICS: Joi.string().valid('true', 'false').default('false'),
