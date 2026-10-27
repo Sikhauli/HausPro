@@ -1,4 +1,5 @@
-import { BadRequestException, ConflictException, Controller, Headers, HttpCode, Post, Req, ServiceUnavailableException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Controller, ForbiddenException, Headers, HttpCode, Post, Req, ServiceUnavailableException } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import type { RawBodyRequest } from '@nestjs/common';
 import type { Request } from 'express';
 import { createHmac } from 'crypto';
@@ -20,6 +21,7 @@ export class PaymentsWebhookController {
   constructor(
     private readonly payments: PaymentsService,
     private readonly paystack: PaystackService,
+    private readonly config: ConfigService,
   ) {}
 
   @Post('paystack')
@@ -30,7 +32,7 @@ export class PaymentsWebhookController {
   ) {
     const rawBody = request.rawBody;
     if (!rawBody || !this.paystack.verifyWebhookSignature(rawBody, signature)) {
-      throw new ConflictException('Invalid Paystack webhook signature');
+      throw new ForbiddenException('Invalid Paystack webhook signature');
     }
 
     let payload: PaystackWebhook;
@@ -89,7 +91,7 @@ export class PaymentsWebhookController {
     // The public signature has already been validated against Paystack's secret
     // and raw body. This internal signature keeps the payment state machine's
     // trusted-event entry point narrow and consistent with reconciliation.
-    const internalSecret = process.env.PAYMENT_WEBHOOK_SECRET;
+    const internalSecret = this.config.get<string>('PAYMENT_WEBHOOK_SECRET');
     if (!internalSecret || internalSecret.length < 32) {
       throw new ServiceUnavailableException('Internal payment event signing is not configured');
     }
