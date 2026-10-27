@@ -263,6 +263,12 @@ export const typedApi = {
     reply: async (id:string,body:string) => unwrap(await apiFetch(`/support/tickets/${id}/messages`,{method:'POST',body:JSON.stringify({body}),headers:{'Idempotency-Key':requestId()}})),
   },
   admin: {
+    mfaSetup: async (currentPassword: string): Promise<{ secret: string; otpauthUrl: string; algorithm: string; digits: number; periodSeconds: number }> =>
+      unwrap(await apiFetch('/admin/mfa/setup', { method: 'POST', body: JSON.stringify({ currentPassword }) })),
+    mfaEnable: async (code: string): Promise<{ enabled: boolean; recoveryCodes: string[] }> =>
+      unwrap(await apiFetch('/admin/mfa/enable', { method: 'POST', body: JSON.stringify({ code }) })),
+    mfaVerify: async (code: string): Promise<{ mfaToken: string; expiresInSeconds: number }> =>
+      unwrap(await apiFetch('/admin/mfa/verify', { method: 'POST', body: JSON.stringify({ code }) })),
     dashboard: async () => unwrap(await apiFetch('/admin/dashboard')),
     users: async (): Promise<AdminUser[]> => unwrap(await apiFetch('/admin/users')),
     jobs: async (): Promise<AdminJob[]> => unwrap(await apiFetch('/admin/jobs')),

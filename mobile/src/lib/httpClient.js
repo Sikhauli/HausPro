@@ -77,6 +77,10 @@ export async function apiFetch(path, options = {}, retry = 0) {
   const headers = new Headers(options.headers || {});
   if (!isFormData(options.body)) headers.set('Content-Type', headers.get('Content-Type') || 'application/json');
   if (token) headers.set('Authorization', `Bearer ${token}`);
+  if (path.startsWith('/admin/') && !path.startsWith('/admin/mfa/')) {
+    const adminMfaToken = await secureSession.getAdminMfaToken();
+    if (adminMfaToken) headers.set('X-Admin-MFA-Token', adminMfaToken);
+  }
   if (!headers.has('X-Correlation-Id')) headers.set('X-Correlation-Id', `mobile-${Date.now()}-${Math.random().toString(16).slice(2)}`);
 
   let response;
