@@ -123,8 +123,20 @@ export class PayoutService {
     if (this.config.get<string>('PAYSTACK_PAYOUTS_ENABLED') !== 'true') return;
     const blocked = await this.prisma.payoutTransfer.findMany({
       where: { status: 'NEEDS_REVIEW', failureReason: 'Payout is on hold after bank-detail change' },
-      include: { escrow: { include: { pro: { include: { bankAccount: true } }, job: { include: { disputes: { where: { status: { in: ['OPEN', 'UNDER_REVIEW'] } } } } } } },
-      take: 50, orderBy: { updatedAt: 'asc' },
+      include: {
+        escrow: {
+          include: {
+            pro: { include: { bankAccount: true } },
+            job: {
+              include: {
+                disputes: { where: { status: { in: ['OPEN', 'UNDER_REVIEW'] } } },
+              },
+            },
+          },
+        },
+      },
+      take: 50,
+      orderBy: { updatedAt: 'asc' },
     });
     for (const transfer of blocked) {
       const escrow = transfer.escrow;
@@ -134,14 +146,27 @@ export class PayoutService {
           !account.payoutHoldUntil || account.payoutHoldUntil > new Date() ||
           escrow.job.disputes.length || escrow.currency !== 'ZAR') continue;
       await this.prisma.$transaction(async (tx) => {
-        const claimed = await tx.escrowTransaction.updateMany({ where: { id: escrow.id, status: EscrowStatus.CONFIRMED }, data: { status: EscrowStatus.PAYOUT_PENDING } });
+        const claimed = await tx.escrowTransaction.updateMany({
+          where: { id: escrow.id, status: EscrowStatus.CONFIRMED },
+          data: { status: EscrowStatus.PAYOUT_PENDING },
+        });
         if (!claimed.count) return;
-        await tx.payoutTransfer.updateMany({ where: { id: transfer.id, status: 'NEEDS_REVIEW', failureReason: 'Payout is on hold after bank-detail change' }, data: { status: 'QUEUED', failureReason: null, nextAttemptAt: new Date() } });
-        await tx.auditEvent.create({ data: { userId: transfer.proId, action: 'PAYOUT_REQUEUED_AFTER_BANK_HOLD', resourceType: 'PayoutTransfer', resourceId: transfer.id, metadata: { escrowId: escrow.id, bankHoldUntil: account.payoutHoldUntil.toISOString() } } });
+        await tx.payoutTransfer.updateMany({
+          where: { id: transfer.id, status: 'NEEDS_REVIEW', failureReason: 'Payout is on hold after bank-detail change' },
+          data: { status: 'QUEUED', failureReason: null, nextAttemptAt: new Date() },
+        });
+        await tx.auditEvent.create({
+          data: {
+            userId: transfer.proId,
+            action: 'PAYOUT_REQUEUED_AFTER_BANK_HOLD',
+            resourceType: 'PayoutTransfer',
+            resourceId: transfer.id,
+            metadata: { escrowId: escrow.id, bankHoldUntil: account.payoutHoldUntil.toISOString() },
+          },
+        });
       });
     }
   }
-
 
   @DistributedCron('*/45 * * * * *', 'payments.process-payouts')
   async processQueuedPayouts() {
