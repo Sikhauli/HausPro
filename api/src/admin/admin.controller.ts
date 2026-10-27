@@ -18,10 +18,10 @@ class AdminMfaCodeDto { @IsString() @MinLength(6) @MaxLength(64) code!: string; 
 export class AdminController {
   constructor(private readonly service:AdminService, private readonly payouts:PayoutService, private readonly mfa:AdminMfaService){}
 
-  @Post('mfa/setup') @SkipAdminMfa()
+  @Post('mfa/setup') @SkipAdminMfa() @Throttle({ default: { limit: 5, ttl: 60_000 } })
   setupMfa(@CurrentUser()u:any,@Body()d:AdminMfaSetupDto){return this.mfa.setup(u.sub,d.currentPassword)}
 
-  @Post('mfa/enable') @SkipAdminMfa()
+  @Post('mfa/enable') @SkipAdminMfa() @Throttle({ default: { limit: 5, ttl: 60_000 } })
   enableMfa(@CurrentUser()u:any,@Body()d:AdminMfaCodeDto){return this.mfa.enable(u.sub,d.code)}
 
   @Post('mfa/verify') @SkipAdminMfa() @Throttle({ default: { limit: 5, ttl: 60_000 } })

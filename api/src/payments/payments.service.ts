@@ -8,7 +8,7 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { EscrowStatus, JobStatus, PaymentStatus, QuoteStatus, Prisma, EscrowTransaction } from '@prisma/client';
 import { createHmac, createHash, timingSafeEqual } from 'crypto';
-import { Cron } from '@nestjs/schedule';
+import { DistributedCron } from '../common/scheduler/distributed-cron.decorator';
 import { PrismaService } from '../prisma/prisma.service';
 import { PaystackService } from './paystack.service';
 import { DeliveryService } from '../delivery/delivery.service';
@@ -189,7 +189,7 @@ export class PaymentsService {
    * payment has been captured and the payment intent is not processing, so a
    * delayed provider webhook cannot race a cancellation into a free job.
    */
-  @Cron('*/5 * * * *')
+  @DistributedCron('*/5 * * * *', 'payments.expire-unfunded-jobs')
   async expireUnfundedAcceptedJobs() {
     const expiryHours = this.config.get<number>('UNPAID_ACCEPTED_JOB_EXPIRY_HOURS', 24);
     const cutoff = new Date(Date.now() - expiryHours * 60 * 60_000);
@@ -215,7 +215,7 @@ export class PaymentsService {
     }
   }
 
-  @Cron('*/5 * * * *')
+  @DistributedCron('*/5 * * * *', 'payments.reconcile-pending-payments')
   async reconcilePendingProviderPayments() {
     if (this.config.get<string>('PAYSTACK_MODE', 'mock') === 'mock') return;
     const pending = await this.prisma.paymentIntent.findMany({

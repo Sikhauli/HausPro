@@ -1,6 +1,6 @@
 import { BadRequestException, ConflictException, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { Cron } from '@nestjs/schedule';
+import { DistributedCron } from '../common/scheduler/distributed-cron.decorator';
 import {
   Prisma,
   VerificationAssetKind,
@@ -42,7 +42,7 @@ export class VerificationService {
    * exceeded the configured retention period. Pending reviews are never purged.
    * If any object deletion fails, retain the database references and retry later.
    */
-  @Cron('0 15 3 * * *')
+  @DistributedCron('0 15 3 * * *', 'verification.purge-expired-assets')
   async purgeExpiredVerificationAssets() {
     const retentionDays = this.config.get<number>('VERIFICATION_ASSET_RETENTION_DAYS', 365);
     const cutoff = new Date(Date.now() - retentionDays * 24 * 60 * 60_000);

@@ -1,6 +1,7 @@
 // api/src/auth/tokens/refresh-token.cleanup.ts
 import { Injectable, Logger } from '@nestjs/common';
-import { Cron, CronExpression } from '@nestjs/schedule';
+import { CronExpression } from '@nestjs/schedule';
+import { DistributedCron } from '../../common/scheduler/distributed-cron.decorator';
 import { RefreshTokenRepository } from './refresh-token.repository';
 
 @Injectable()
@@ -9,7 +10,7 @@ export class RefreshTokenCleanup {
 
   constructor(private readonly repo: RefreshTokenRepository) {}
 
-  @Cron(CronExpression.EVERY_DAY_AT_3AM)
+  @DistributedCron(CronExpression.EVERY_DAY_AT_3AM, 'auth.purge-refresh-tokens')
   async purge() {
     const cutoff = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000); // keep 7 days of history
     const deleted = await this.repo.deleteExpired(cutoff);

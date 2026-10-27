@@ -1,6 +1,6 @@
 import { BadRequestException, ForbiddenException, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { Cron } from '@nestjs/schedule';
+import { DistributedCron } from '../common/scheduler/distributed-cron.decorator';
 import { EscrowStatus, JobStatus, Role, Prisma } from '@prisma/client';
 import { randomUUID } from 'crypto';
 import { BankService } from '../bank/bank.service';
@@ -30,7 +30,7 @@ export class PayoutService {
   }
 
   /** Auto-confirm proof only after the configured review window; disputes still block payout. */
-  @Cron('*/5 * * * *')
+  @DistributedCron('*/5 * * * *', 'payments.auto-confirm-proof')
   async autoConfirmExpiredProof() {
     const reviewHours = this.config.get<number>('ESCROW_PROOF_REVIEW_HOURS', 48);
     const cutoff = new Date(Date.now() - reviewHours * 60 * 60_000);
@@ -56,7 +56,7 @@ export class PayoutService {
     }
   }
 
-  @Cron('*/5 * * * *')
+  @DistributedCron('*/5 * * * *', 'payments.ledger-reconciliation')
   async refreshLedgerReconciliationSnapshot() {
     const [groups, journalGroups] = await Promise.all([
       this.prisma.ledgerEntry.groupBy({ by: ['currency', 'direction'], _sum: { amountCents: true } }),
@@ -85,7 +85,7 @@ export class PayoutService {
     });
   }
 
-  @Cron('*/30 * * * * *')
+  @DistributedCron('*/30 * * * * *', 'payments.schedule-payouts')
   async scheduleEligiblePayouts() {
     if (this.config.get<string>('PAYSTACK_PAYOUTS_ENABLED') !== 'true') return;
     const hours = this.config.get<number>('ESCROW_AUTO_RELEASE_HOURS', 72);
@@ -116,7 +116,7 @@ export class PayoutService {
     await this.processQueuedPayouts();
   }
 
-  @Cron('*/5 * * * *')
+  @DistributedCron('*/5 * * * *', 'payments.requeue-bank-hold')
   async requeuePayoutsAfterBankHold() {
     if (this.config.get<string>('PAYSTACK_PAYOUTS_ENABLED') !== 'true') return;
     const blocked = await this.prisma.payoutTransfer.findMany({
@@ -167,7 +167,7 @@ export class PayoutService {
     }
   }
 
-  @Cron('*/45 * * * * *')
+  @DistributedCron('*/45 * * * * *', 'payments.process-payouts')
   async processQueuedPayouts() {
     // Do not mutate ambiguous transfer states while this provider's payout adapter is disabled.
     if (this.config.get<string>('PAYSTACK_PAYOUTS_ENABLED') !== 'true') return;
@@ -251,7 +251,7 @@ export class PayoutService {
     }
   }
 
-  @Cron('*/5 * * * *')
+  @DistributedCron('*/5 * * * *', 'payments.reconcile-payouts')
   async reconcileSubmittedPayouts() {
     if (this.config.get<string>('PAYSTACK_PAYOUTS_ENABLED') !== 'true') return;
     const stale = await this.prisma.payoutTransfer.findMany({ where: { status: { in: ['SUBMITTED', 'SETTLED_REVIEW', 'PAUSED', 'NEEDS_REVIEW'] }, updatedAt: { lt: new Date(Date.now() - 60_000) } }, take: 25, orderBy: { updatedAt: 'asc' } });
@@ -469,7 +469,7 @@ export class PayoutService {
     }
   }
 
-  @Cron('*/5 * * * *')
+  @DistributedCron('*/5 * * * *', 'payments.reconcile-refunds')
   async reconcileSubmittedRefunds() {
     if (this.config.get<string>('PAYSTACK_MODE', 'mock') === 'mock') return;
     const stale = await this.prisma.refundTransfer.findMany({

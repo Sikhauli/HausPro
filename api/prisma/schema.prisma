@@ -51,6 +51,16 @@ model User {
   adminMfaRecoveryCodes AdminMfaRecoveryCode[]
 }
 
+model ScheduledJobLock {
+  name        String   @id
+  ownerToken  String
+  expiresAt   DateTime
+  heartbeatAt DateTime
+  updatedAt   DateTime @updatedAt
+
+  @@index([expiresAt])
+}
+
 model AdminMfaRecoveryCode {
   id        String    @id @default(uuid())
   userId    String

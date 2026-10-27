@@ -1,6 +1,6 @@
 import { Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { Cron } from '@nestjs/schedule';
+import { DistributedCron } from '../common/scheduler/distributed-cron.decorator';
 import { randomInt } from 'crypto';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
@@ -87,7 +87,7 @@ export class DeliveryService {
     return this.prisma.notificationOutbox.create({ data: { userId, channel, destination, template, payload: payload as Prisma.InputJsonObject, } });
   }
 
-  @Cron('0 15 3 * * *')
+  @DistributedCron('0 15 3 * * *', 'delivery.cleanup-expired-data')
   async cleanupExpiredDeliveryData() {
     const otpCutoff = new Date(Date.now() - 24 * 60 * 60_000);
     const outboxCutoff = new Date(Date.now() - 90 * 24 * 60 * 60_000);
@@ -97,7 +97,7 @@ export class DeliveryService {
     ]);
   }
 
-  @Cron('*/15 * * * * *')
+  @DistributedCron('*/15 * * * * *', 'delivery.dispatch-outbox')
   async dispatchOutbox() {
     // Recover work left in SENDING by a process crash; retries keep the same outbox ID.
     await this.prisma.notificationOutbox.updateMany({ where: { status: 'SENDING', updatedAt: { lt: new Date(Date.now() - 5 * 60_000) } }, data: { status: 'PENDING', nextAttemptAt: new Date() } });
