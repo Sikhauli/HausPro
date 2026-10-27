@@ -28,12 +28,14 @@ docker compose -f docker-compose.base44.yml logs -f api web
   regenerated once; keep it in sync when changing `api/package.json`.
 - **Do not set `CI=1` for the `web` service.** Expo CLI then runs Metro in CI mode with
   file watching disabled, and no edit ever appears in the preview.
-- **No external credentials are required to run this stack.** Payments use
-  `STITCH_MODE=mock`, email/SMS delivery is suppressed in `NODE_ENV=development`
-  (`delivery.service.ts`), uploads go to the local `api/storage` dir signed with
-  `UPLOAD_SIGNING_SECRET`, and S3 is only enforced in production. Real Stitch
-  (`STITCH_*`), Resend (`RESEND_API_KEY`) and Twilio (`TWILIO_*`) keys are only needed
-  for the prod paths — supply them as Base44 secrets, never in the repo.
+- **No external credentials are required for local development.** Checkout uses
+  `PAYSTACK_MODE=mock`. Paystack transfers/payouts must remain disabled unless a
+  controlled sandbox acceptance test is explicitly being run. Email/SMS delivery is
+  suppressed in `NODE_ENV=development` (`delivery.service.ts`); uploads use the
+  local `api/storage` directory with signed URLs, while S3 and malware scanning are
+  enforced in production. Paystack sandbox, Resend (`RESEND_API_KEY`) and Twilio
+  (`TWILIO_*`) credentials belong in the deployment secret store, never in Git.
+  Do not use Stitch as the HausPro checkout provider.
 - **Secrets precedence:** `.env.base44-defaults` (committed dev placeholders) is listed
   *before* `/run/base44/app.env`, so values entered in the Base44 dashboard always win.
   Nothing that the user supplies may be moved under compose `environment:`.
