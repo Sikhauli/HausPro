@@ -15,7 +15,7 @@ import { useAppTheme } from '../../../src/theme/ThemeProvider';
 type PhotoKey = 'front' | 'back' | 'selfie';
 type PhotoState = Record<PhotoKey, string | null>;
 
-const PHOTO_ITEMS: Array<{key:PhotoKey;title:string;detail:string;icon:any}> = [
+const PHOTO_ITEMS: Array<{key:PhotoKey;title:string;detail:string;icon:keyof typeof Ionicons.glyphMap}> = [
   { key:'front', title:'ID card · front', detail:'Your photo and printed details must be clear.', icon:'card-outline' },
   { key:'back', title:'ID card · back', detail:'Include the full barcode and all four corners.', icon:'scan-outline' },
   { key:'selfie', title:'Live selfie', detail:'Look straight at the camera in even lighting.', icon:'person-circle-outline' },
@@ -59,8 +59,8 @@ export default function IdentityCheck() {
       );
       setPhotos((current)=>({...current,[key]:normalized.uri}));
       setResult(null);
-    } catch (e:any) {
-      setError(e?.message || 'Could not capture that photo. Please try again.');
+    } catch (e:unknown) {
+      setError(e instanceof Error ? e.message : 'Could not capture that photo. Please try again.');
     }
   }, []);
 
@@ -79,8 +79,9 @@ export default function IdentityCheck() {
       setResult(response.data);
       // Provider verdicts are recorded for review; phone verification remains required.
       router.push('/(onboarding)/verify/phone-otp');
-    } catch (e:any) {
-      setError(e?.userMessage || e?.message || 'We could not complete identity checks. Please try again.');
+    } catch (e:unknown) {
+      const message = e && typeof e === 'object' && 'userMessage' in e && typeof e.userMessage === 'string' ? e.userMessage : e instanceof Error ? e.message : 'We could not complete identity checks. Please try again.';
+      setError(message);
     } finally {
       setLoading(false);
     }
