@@ -3,6 +3,12 @@ name: Dependency lock refresh
 on:
   push:
     branches: ['**']
+    paths:
+      - 'api/package.json'
+      - 'api/package-lock.json'
+      - 'mobile/package.json'
+      - 'mobile/package-lock.json'
+      - '.github/workflows/dependency-lock-refresh.yml'
   workflow_dispatch:
 
 permissions:
@@ -10,7 +16,7 @@ permissions:
 
 concurrency:
   group: dependency-lock-refresh-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   refresh-and-verify:
