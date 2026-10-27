@@ -236,4 +236,81 @@ export class AdminService {
       return user;
     });
   }
+
+  /**
+   * Aggregate operational and financial KPIs for the admin dashboard.
+   * The response intentionally contains aggregates only—never user-level PII.
+   */
+  async analytics(actorId: string, requestedDays = 30) {
+    await this.ensure(actorId);
+    const days = Number.isSafeInteger(requestedDays) ? Math.min(Math.max(requestedDays, 7), 90) : 30;
+    const [daily, usersByRole, jobsByStatus, paymentsByStatus, escrowsByStatus, disputesByStatus, volumeByCurrency] = await Promise.all([
+      this.prisma.$queryRaw<Array<{ day: Date; users: bigint; jobs: bigint; paidPayments: bigint; grossVolumeCents: bigint }>>`
+        WITH calendar AS (
+          SELECT generate_series(
+            CURRENT_DATE - (${days}::int - 1),
+            CURRENT_DATE,
+            interval '1 day'
+          )::date AS day
+        ), user_daily AS (
+          SELECT date_trunc('day', "createdAt")::date AS day, COUNT(*)::bigint AS total
+          FROM "User" WHERE "createdAt" >= CURRENT_DATE - (${days}::int - 1) GROUP BY 1
+        ), job_daily AS (
+          SELECT date_trunc('day', "createdAt")::date AS day, COUNT(*)::bigint AS total
+          FROM "Job" WHERE "createdAt" >= CURRENT_DATE - (${days}::int - 1) GROUP BY 1
+        ), payment_daily AS (
+          SELECT date_trunc('day', "updatedAt")::date AS day, COUNT(*)::bigint AS total,
+                 COALESCE(SUM("amountCents"), 0)::bigint AS volume
+          FROM "PaymentIntent"
+          WHERE "status" = 'PAID' AND "updatedAt" >= CURRENT_DATE - (${days}::int - 1)
+          GROUP BY 1
+        )
+        SELECT calendar.day,
+          COALESCE(user_daily.total, 0)::bigint AS users,
+          COALESCE(job_daily.total, 0)::bigint AS jobs,
+          COALESCE(payment_daily.total, 0)::bigint AS "paidPayments",
+          COALESCE(payment_daily.volume, 0)::bigint AS "grossVolumeCents"
+        FROM calendar
+        LEFT JOIN user_daily USING (day)
+        LEFT JOIN job_daily USING (day)
+        LEFT JOIN payment_daily USING (day)
+        ORDER BY calendar.day ASC
+      `,
+      this.prisma.user.groupBy({ by: ['role'], _count: { _all: true } }),
+      this.prisma.job.groupBy({ by: ['status'], _count: { _all: true } }),
+      this.prisma.paymentIntent.groupBy({ by: ['status'], _count: { _all: true }, _sum: { amountCents: true } }),
+      this.prisma.escrowTransaction.groupBy({ by: ['status'], _count: { _all: true }, _sum: { amountCents: true } }),
+      this.prisma.dispute.groupBy({ by: ['status'], _count: { _all: true } }),
+      this.prisma.paymentIntent.groupBy({ by: ['currency'], where: { status: 'PAID' }, _count: { _all: true }, _sum: { amountCents: true } }),
+    ]);
+    const totalUsers = usersByRole.reduce((sum, row) => sum + row._count._all, 0);
+    const totalJobs = jobsByStatus.reduce((sum, row) => sum + row._count._all, 0);
+    const paid = paymentsByStatus.find((row) => row.status === 'PAID');
+    return {
+      generatedAt: new Date().toISOString(),
+      periodDays: days,
+      summary: {
+        totalUsers,
+        totalJobs,
+        paidPayments: paid?._count._all ?? 0,
+        grossVolumeCents: paid?._sum.amountCents ?? 0,
+        pendingVerifications: await this.prisma.verification.count({ where: { status: 'PENDING_REVIEW' } }),
+        openDisputes: await this.prisma.dispute.count({ where: { status: 'OPEN' } }),
+      },
+      trends: daily.map((row) => ({
+        date: row.day.toISOString().slice(0, 10),
+        newUsers: Number(row.users),
+        newJobs: Number(row.jobs),
+        paidPayments: Number(row.paidPayments),
+        grossVolumeCents: Number(row.grossVolumeCents),
+      })),
+      usersByRole: usersByRole.map((row) => ({ role: row.role, count: row._count._all })),
+      jobsByStatus: jobsByStatus.map((row) => ({ status: row.status, count: row._count._all })),
+      paymentsByStatus: paymentsByStatus.map((row) => ({ status: row.status, count: row._count._all, amountCents: row._sum.amountCents ?? 0 })),
+      escrowsByStatus: escrowsByStatus.map((row) => ({ status: row.status, count: row._count._all, amountCents: row._sum.amountCents ?? 0 })),
+      disputesByStatus: disputesByStatus.map((row) => ({ status: row.status, count: row._count._all })),
+      paidVolumeByCurrency: volumeByCurrency.map((row) => ({ currency: row.currency, count: row._count._all, amountCents: row._sum.amountCents ?? 0 })),
+    };
+  }
+
 }
