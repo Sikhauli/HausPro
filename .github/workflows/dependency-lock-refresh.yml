@@ -60,6 +60,20 @@ jobs:
       - name: Regenerate mobile lockfile with declared security overrides
         working-directory: mobile
         run: npm install --package-lock-only --ignore-scripts --legacy-peer-deps
+      - name: Commit regenerated lockfiles before verification
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if git diff --quiet -- api/package-lock.json mobile/package-lock.json; then
+            echo "Lockfiles already match package manifests."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add api/package-lock.json mobile/package-lock.json
+          git commit -m "chore(deps): refresh audited dependency lockfiles"
+          git remote set-url origin "https://x-access-token:${GITHUB_TOKEN}@github.com/Sikhauli/HausPro.git"
+          git push origin "HEAD:${{ github.ref_name }}"
       - name: Install API dependencies from regenerated lock
         working-directory: api
         run: npm ci
@@ -114,17 +128,3 @@ jobs:
           EXPO_PUBLIC_ENV: production
           EXPO_PUBLIC_API_URL: https://api.example.com/api
         run: npx expo export --platform ios --output-dir /tmp/hauspro-mobile-export-ios
-      - name: Commit regenerated lockfiles when changed
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          if git diff --quiet -- api/package-lock.json mobile/package-lock.json; then
-            echo "Lockfiles already match package manifests."
-            exit 0
-          fi
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add api/package-lock.json mobile/package-lock.json
-          git commit -m "chore(deps): refresh audited dependency lockfiles"
-          git remote set-url origin "https://x-access-token:${GITHUB_TOKEN}@github.com/Sikhauli/HausPro.git"
-          git push origin "HEAD:${{ github.ref_name }}"
