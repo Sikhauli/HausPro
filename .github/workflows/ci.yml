@@ -67,3 +67,4 @@ jobs:
       # react-native 0.86 vs reanimated 4.1 peer range (see AGENTS.md)
       - run: npm ci --legacy-peer-deps
       - run: npm run typecheck
+      - run: npm run check:routes
