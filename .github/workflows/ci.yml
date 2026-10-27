@@ -73,5 +73,5 @@ jobs:
       - run: npm ci --legacy-peer-deps
       - run: npm run typecheck
       - run: npm run check:routes
-      - run: npx expo export --platform android --output-dir /tmp/hauspro-mobile-export-android
-      - run: npx expo export --platform ios --output-dir /tmp/hauspro-mobile-export-ios
+      - run: EXPO_PUBLIC_ENV=production EXPO_PUBLIC_API_URL=https://api.example.com/api npx expo export --platform android --output-dir /tmp/hauspro-mobile-export-android
+      - run: EXPO_PUBLIC_ENV=production EXPO_PUBLIC_API_URL=https://api.example.com/api npx expo export --platform ios --output-dir /tmp/hauspro-mobile-export-ios
