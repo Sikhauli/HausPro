@@ -96,7 +96,13 @@ export class JobsService {
         orderBy: { createdAt: 'desc' },
         skip,
         take: normalizedPageSize,
-        include: { quotes: role === Role.PRO ? { where: { proId: userId } } : true, assets: { orderBy: { createdAt: 'asc' } } },
+        // The list needs the total quote count, not every quote row. Load only
+        // the signed-in pro's own quote and keep the client list relation-free.
+        include: {
+          ...(role === Role.PRO ? { quotes: { where: { proId: userId }, take: 1 } } : {}),
+          _count: { select: { quotes: true } },
+          assets: { orderBy: { createdAt: 'asc' } },
+        },
       }),
       this.prisma.job.count({ where }),
     ]);
@@ -104,6 +110,7 @@ export class JobsService {
     const itemsWithSignedAssets = await Promise.all(
       items.map(async (job) => ({
         ...job,
+        quote_count: (job as typeof job & { _count?: { quotes: number } })._count?.quotes ?? 0,
         assets: await Promise.all((job.assets || []).map(async (asset) => ({ ...asset, url: await this.uploads.signedUrl(asset.url) }))),
       })),
     );
