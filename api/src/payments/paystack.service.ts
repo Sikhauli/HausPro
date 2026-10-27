@@ -1,0 +1,164 @@
+import { Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { createHmac, timingSafeEqual } from 'crypto';
+
+type PaystackEnvelope<T> = {
+  status?: boolean;
+  message?: string;
+  data?: T;
+};
+
+export type PaystackTransaction = {
+  id?: number;
+  status?: string;
+  reference?: string;
+  amount?: number;
+  currency?: string;
+  domain?: string;
+  paid_at?: string | null;
+};
+
+@Injectable()
+export class PaystackService {
+  private readonly logger = new Logger(PaystackService.name);
+  private readonly apiBase = 'https://api.paystack.co';
+
+  constructor(private readonly config: ConfigService) {}
+
+  get mode(): 'mock' | 'test' | 'live' {
+    return this.config.get<'mock' | 'test' | 'live'>('PAYSTACK_MODE', 'mock');
+  }
+
+  private secretKey(): string {
+    const key = this.config.get<string>('PAYSTACK_SECRET_KEY');
+    if (!key) throw new ServiceUnavailableException('Paystack secret key is not configured');
+    if (this.mode === 'test' && !key.startsWith('sk_test_')) {
+      throw new ServiceUnavailableException('PAYSTACK_MODE=test requires a Paystack test secret key');
+    }
+    if (this.mode === 'live') {
+      if (!key.startsWith('sk_live_') || this.config.get<string>('PAYSTACK_LIVE_PAYMENTS_ENABLED') !== 'true') {
+        throw new ServiceUnavailableException('Live Paystack payments are disabled until explicitly enabled');
+      }
+    }
+    return key;
+  }
+
+  private async request<T>(path: string, init: RequestInit = {}): Promise<T> {
+    const key = this.secretKey();
+    let response: Response;
+    try {
+      response = await fetch(`${this.apiBase}${path}`, {
+        ...init,
+        headers: {
+          authorization: `Bearer ${key}`,
+          'content-type': 'application/json',
+          ...init.headers,
+        },
+        signal: AbortSignal.timeout(12_000),
+      });
+    } catch {
+      throw new ServiceUnavailableException('Paystack is temporarily unreachable; payment status must be reconciled before retrying');
+    }
+
+    let payload: PaystackEnvelope<T>;
+    try {
+      payload = await response.json() as PaystackEnvelope<T>;
+    } catch {
+      throw new ServiceUnavailableException('Paystack returned an invalid response');
+    }
+
+    if (!response.ok || payload.status !== true || payload.data === undefined) {
+      this.logger.warn(`paystack.request_failed status=${response.status} endpoint=${path}`);
+      if (response.status === 400 && /not found|invalid reference/i.test(payload.message || '')) {
+        throw new PaystackReferenceNotFoundError();
+      }
+      throw new ServiceUnavailableException('Paystack rejected the request; the financial operation remains pending reconciliation');
+    }
+    return payload.data;
+  }
+
+  async createCheckout(input: {
+    externalReference: string;
+    amountCents: number;
+    currency: string;
+    payerEmail: string;
+    payerId: string;
+    callbackUrl?: string;
+    jobId: string;
+  }): Promise<{ providerReference: string; checkoutUrl: string; mode: 'mock' | 'test' | 'live' }> {
+    if (this.mode === 'mock') {
+      return {
+        providerReference: `mock-${input.externalReference}`,
+        checkoutUrl: `https://example.invalid/haus/mock-payment/${encodeURIComponent(input.externalReference)}`,
+        mode: 'mock',
+      };
+    }
+    if (!Number.isSafeInteger(input.amountCents) || input.amountCents < 100) {
+      throw new ServiceUnavailableException('Paystack checkout amount must be at least ZAR 1.00 in integer cents');
+    }
+    if (input.currency.toUpperCase() !== 'ZAR') {
+      throw new ServiceUnavailableException('Haus Pro Paystack checkout currently supports ZAR only');
+    }
+    const callbackUrl = input.callbackUrl || this.config.get<string>('PAYSTACK_CALLBACK_URL');
+    if (!callbackUrl) throw new ServiceUnavailableException('PAYSTACK_CALLBACK_URL must be configured');
+    const parsed = new URL(callbackUrl);
+    if (this.config.get<string>('NODE_ENV') === 'production' && parsed.protocol !== 'https:') {
+      throw new ServiceUnavailableException('Production Paystack callback URL must use HTTPS');
+    }
+
+    // Paystack expects amounts in the currency's minor unit (cents for ZAR).
+    // Use a unique, URL-safe reference for each attempt and never trust a client amount.
+    const reference = input.externalReference.replace(/[^a-zA-Z0-9.=\-]/g, '-').slice(0, 50);
+    const data = await this.request<{ authorization_url?: string; reference?: string }>('/transaction/initialize', {
+      method: 'POST',
+      body: JSON.stringify({
+        email: input.payerEmail,
+        amount: input.amountCents,
+        currency: input.currency.toUpperCase(),
+        reference,
+        callback_url: callbackUrl,
+        metadata: {
+          hauspro_payment_attempt: input.externalReference,
+          hauspro_job_id: input.jobId,
+          hauspro_payer_id: input.payerId,
+        },
+      }),
+    });
+    if (!data.authorization_url || !data.reference || data.reference !== reference) {
+      throw new ServiceUnavailableException('Paystack returned an invalid checkout response');
+    }
+    return { providerReference: data.reference, checkoutUrl: data.authorization_url, mode: this.mode };
+  }
+
+  async verifyTransaction(reference: string): Promise<PaystackTransaction | null> {
+    if (this.mode === 'mock') return null;
+    try {
+      const data = await this.request<PaystackTransaction>(`/transaction/verify/${encodeURIComponent(reference)}`);
+      return data;
+    } catch (error) {
+      if (error instanceof PaystackReferenceNotFoundError) return null;
+      throw error;
+    }
+  }
+
+  verifyWebhookSignature(rawBody: Buffer | undefined, signature: string | undefined): boolean {
+    if (!rawBody || !signature) return false;
+    let secret: string;
+    try {
+      secret = this.secretKey();
+    } catch {
+      return false;
+    }
+    const expected = createHmac('sha512', secret).update(rawBody).digest();
+    let supplied: Buffer;
+    try {
+      if (!/^[a-f0-9]{128}$/i.test(signature)) return false;
+      supplied = Buffer.from(signature, 'hex');
+    } catch {
+      return false;
+    }
+    return supplied.length === expected.length && timingSafeEqual(supplied, expected);
+  }
+}
+
+class PaystackReferenceNotFoundError extends Error {}
