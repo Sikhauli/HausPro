@@ -7,6 +7,9 @@ on:
   schedule:
     - cron: '23 4 * * 1'
   workflow_dispatch:
+  workflow_run:
+    workflows: ["Dependency lock refresh"]
+    types: [completed]
 
 permissions:
   contents: read
@@ -24,6 +27,10 @@ jobs:
         working-directory: ${{ matrix.project }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_branch || github.ref_name }}
+        with:
+          ref: ${{ github.event.workflow_run.head_branch || github.ref_name }}
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -56,6 +63,9 @@ jobs:
         uses: github/codeql-action/analyze@v3
         with:
           category: '/language:javascript-typescript'
+          # Keep analysis available on repositories where GitHub code scanning is not enabled.
+          # Enable code scanning in repository settings to publish findings to the Security tab.
+          upload: false
 
   dependency-review:
     name: Dependency review (pull requests)
