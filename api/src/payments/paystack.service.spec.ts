@@ -1,0 +1,94 @@
+import { ServiceUnavailableException } from '@nestjs/common';
+import { createHmac } from 'crypto';
+import { PaystackService } from './paystack.service';
+
+function config(values: Record<string, string>) {
+  return { get: (key: string, fallback?: string) => values[key] ?? fallback } as any;
+}
+
+describe('PaystackService', () => {
+  afterEach(() => jest.restoreAllMocks());
+
+  it('keeps checkout local and clearly marked as mock without contacting Paystack', async () => {
+    const fetchSpy = jest.spyOn(global, 'fetch');
+    const service = new PaystackService(config({ PAYSTACK_MODE: 'mock' }));
+    const result = await service.createCheckout({
+      externalReference: 'hauspro-payment-attempt-1',
+      amountCents: 12500,
+      currency: 'ZAR',
+      payerEmail: 'client@example.test',
+      payerId: 'client-1',
+      jobId: 'job-1',
+    });
+    expect(result.mode).toBe('mock');
+    expect(result.checkoutUrl).toContain('example.invalid');
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it('initializes sandbox checkout using integer cents and a server-owned reference', async () => {
+    const fetchSpy = jest.spyOn(global, 'fetch').mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ status: true, data: {
+        authorization_url: 'https://checkout.paystack.com/example',
+        reference: 'hauspro-attempt-1',
+      } }),
+    } as Response);
+    const service = new PaystackService(config({
+      PAYSTACK_MODE: 'test',
+      PAYSTACK_SECRET_KEY: 'sk_test_example',
+      PAYSTACK_CALLBACK_URL: 'https://dev.example.test/payment/callback',
+      NODE_ENV: 'test',
+    }));
+
+    const result = await service.createCheckout({
+      externalReference: 'hauspro-attempt-1',
+      amountCents: 12500,
+      currency: 'ZAR',
+      payerEmail: 'client@example.test',
+      payerId: 'client-1',
+      jobId: 'job-1',
+    });
+
+    expect(result).toEqual({
+      mode: 'test',
+      providerReference: 'hauspro-attempt-1',
+      checkoutUrl: 'https://checkout.paystack.com/example',
+    });
+    const request = fetchSpy.mock.calls[0][1];
+    expect(request?.method).toBe('POST');
+    expect(JSON.parse(String(request?.body))).toMatchObject({
+      amount: 12500,
+      currency: 'ZAR',
+      reference: 'hauspro-attempt-1',
+      email: 'client@example.test',
+    });
+    expect(String((request?.headers as Record<string, string>).authorization)).toBe('Bearer sk_test_example');
+  });
+
+  it('verifies webhook signatures against the exact raw body', () => {
+    const secret = 'sk_test_webhook-secret';
+    const service = new PaystackService(config({ PAYSTACK_MODE: 'test', PAYSTACK_SECRET_KEY: secret }));
+    const body = Buffer.from('{"event":"charge.success","data":{"reference":"abc"}}');
+    const signature = createHmac('sha512', secret).update(body).digest('hex');
+    expect(service.verifyWebhookSignature(body, signature)).toBe(true);
+    expect(service.verifyWebhookSignature(body, '0'.repeat(128))).toBe(false);
+    expect(service.verifyWebhookSignature(Buffer.from(body.toString() + ' '), signature)).toBe(false);
+  });
+
+  it('refuses to use a live key until live payments are explicitly enabled', async () => {
+    const service = new PaystackService(config({
+      PAYSTACK_MODE: 'live',
+      PAYSTACK_SECRET_KEY: 'sk_live_example',
+      PAYSTACK_LIVE_PAYMENTS_ENABLED: 'false',
+    }));
+    await expect(service.createCheckout({
+      externalReference: 'hauspro-attempt-1',
+      amountCents: 12500,
+      currency: 'ZAR',
+      payerEmail: 'client@example.test',
+      payerId: 'client-1',
+      jobId: 'job-1',
+    })).rejects.toBeInstanceOf(ServiceUnavailableException);
+  });
+});
