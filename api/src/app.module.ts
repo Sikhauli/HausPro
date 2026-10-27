@@ -30,6 +30,7 @@ import { PreferencesModule } from './preferences/preferences.module';
 import { DeliveryModule } from './delivery/delivery.module';
 import { UploadsModule } from './uploads/uploads.module';
 import { PortfolioModule } from './portfolio/portfolio.module';
+import { SentryErrorReporter } from './common/observability/sentry-error-reporter.service';
 
 @Module({
   imports: [
@@ -100,6 +101,10 @@ import { PortfolioModule } from './portfolio/portfolio.module';
         TWILIO_AUTH_TOKEN: Joi.string().empty('').when('NODE_ENV', { is: 'production', then: Joi.required(), otherwise: Joi.optional() }),
         TWILIO_FROM: Joi.string().empty('').when('NODE_ENV', { is: 'production', then: Joi.required(), otherwise: Joi.optional() }),
 
+        SENTRY_DSN: Joi.string().uri({ scheme: ['https'] }).when('NODE_ENV', { is: 'production', then: Joi.required(), otherwise: Joi.optional() }),
+        SENTRY_RELEASE: Joi.string().max(200).optional(),
+        OPERATIONS_ALERT_WEBHOOK_URL: Joi.string().uri({ scheme: ['https'] }).when('NODE_ENV', { is: 'production', then: Joi.required(), otherwise: Joi.optional() }),
+
         // Internal signature for canonical Paystack events after raw-body signature and API verification.
         PAYMENT_WEBHOOK_SECRET: Joi.string().min(32).when('PAYSTACK_MODE', { is: Joi.valid('test', 'live'), then: Joi.required(), otherwise: Joi.optional() }),
 
@@ -155,7 +160,7 @@ import { PortfolioModule } from './portfolio/portfolio.module';
     PortfolioModule,
   ],
   controllers: [HealthController, EnterpriseHealthController],
-  providers: [IdempotencyService, { provide: APP_GUARD, useClass: ThrottlerGuard }],
+  providers: [IdempotencyService, SentryErrorReporter, { provide: APP_GUARD, useClass: ThrottlerGuard }],
 })
 export class AppModule implements NestModule {
   configure(consumer: MiddlewareConsumer) {

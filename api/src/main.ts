@@ -10,6 +10,7 @@ import { createHmac, timingSafeEqual } from 'crypto';
 import { AppModule } from './app.module';
 import { AllExceptionsFilter } from './common/filters/all-exceptions.filter';
 import { UploadsService } from './uploads/uploads.service';
+import { SentryErrorReporter } from './common/observability/sentry-error-reporter.service';
 
 async function bootstrap(): Promise<void> {
 
@@ -70,9 +71,7 @@ async function bootstrap(): Promise<void> {
     }),
   );
 
-  app.useGlobalFilters(
-    new AllExceptionsFilter()
-  );
+  app.useGlobalFilters(new AllExceptionsFilter(app.get(SentryErrorReporter)));
   // Private local uploads are served only after short-lived signature validation.
   // In S3 mode the service returns an object-store presigned URL instead.
   const uploadsService = app.get(UploadsService, { strict: false });

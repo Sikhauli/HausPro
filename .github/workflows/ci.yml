@@ -50,6 +50,8 @@ jobs:
       - run: npx prisma migrate deploy
       - run: npm test
       - run: node --check scripts/performance-smoke.mjs
+      - run: node --check scripts/k6-load-test.mjs
+      - run: bash -n scripts/backup-restore-rehearsal.sh
 
   mobile:
     name: Mobile — typecheck

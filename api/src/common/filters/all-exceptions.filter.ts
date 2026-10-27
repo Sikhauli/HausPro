@@ -7,10 +7,13 @@ import {
     Logger,
   } from '@nestjs/common';
   import type { Request, Response } from 'express';
+  import { SentryErrorReporter } from '../observability/sentry-error-reporter.service';
   
   @Catch()
   export class AllExceptionsFilter implements ExceptionFilter {
     private readonly log = new Logger('HttpException');
+
+    constructor(private readonly reporter?: SentryErrorReporter) {}
   
     catch(exception: unknown, host: ArgumentsHost) {
       const ctx = host.switchToHttp();
@@ -53,6 +56,16 @@ import {
         this.log.error(`unhandled correlationId=${correlationId}: ${error.message}`, error.stack);
       }
   
+      if (status >= 500) {
+        const error = exception instanceof Error ? exception : new Error(String(exception));
+        void this.reporter?.captureException(error, {
+          correlationId: String(correlationId),
+          method: req.method,
+          path: req.path,
+          statusCode: status,
+        });
+      }
+
       res.status(status).json({
         statusCode: status,
         code,

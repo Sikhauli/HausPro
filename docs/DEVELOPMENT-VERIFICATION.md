@@ -57,6 +57,28 @@ Production config requires an S3-compatible bucket, AWS region, `MALWARE_SCAN_MO
 
 Reviewed verification assets are eligible for automated deletion after `VERIFICATION_ASSET_RETENTION_DAYS` (default 365; configurable from 30 to 3650 days). Pending-review assets are not purged. If object deletion fails, database references are retained so a later run can retry. The default is an engineering default, not legal advice; set the period only after privacy/legal policy approval. Exercise S3 delete permissions and retention jobs in a non-production bucket before relying on the policy.
 
+## Administrator MFA
+
+Administrator endpoints require MFA in production (ADMIN_MFA_REQUIRED defaults to true). Configure a separate ADMIN_MFA_ENCRYPTION_KEY of at least 32 characters in the secret manager. Enrollment requires the current password; TOTP seeds are encrypted with AES-256-GCM and recovery codes are stored only as bcrypt hashes. After enabling MFA, save the one-time recovery codes securely. The mobile admin screen is /admin/mfa; it stores the five-minute step-up token in device secure storage and attaches X-Admin-MFA-Token to admin API calls. Setup, enable, and verify routes are rate-limited. A recovery-code use consumes that code.
+
+## Distributed scheduled jobs
+
+Scheduled work uses the ScheduledJobLock PostgreSQL lease table. A worker acquires a per-job lease atomically, renews it every 30 seconds, and releases it by owner token. A crashed worker's lease expires after five minutes. This prevents normal duplicate execution across API instances; monitor scheduler.lease_lost, scheduler.heartbeat_failed, and scheduler.release_failed logs. Jobs should remain bounded and idempotent because a prolonged database outage can still outlast a lease.
+
+## External errors and operations alerts
+
+Production configuration requires SENTRY_DSN for sanitized 5xx exception reporting and OPERATIONS_ALERT_WEBHOOK_URL for a Slack-compatible HTTPS incoming webhook. SENTRY_RELEASE is optional but recommended so events can be grouped by deployed revision. The exception filter sends sanitized errors, stack frames, correlation ID, route template, method, and status to Sentry. It does not send request bodies or query strings; message sanitization removes common email, bearer-token, and long-number patterns. Operations alerts contain only the error type, route, status, and correlation ID and are locally deduplicated for five minutes per route/error fingerprint. Configure Sentry alert rules for sustained error rates and verify delivery to the on-call channel in the Sentry/webhook dashboards; the API cannot verify that an external alert rule is enabled.
+
+## Backup and restore rehearsal
+
+The script api/scripts/backup-restore-rehearsal.sh creates an age-encrypted custom-format pg_dump, restores it into a separate disposable database, and compares row counts for core financial and identity tables. It refuses to run without explicit overwrite confirmation, an age recipient/identity, and a target database name containing restore, rehearsal, or test.
+
+Run it only from a secured operator environment with SOURCE_DATABASE_URL, RESTORE_DATABASE_URL, BACKUP_AGE_RECIPIENT, and BACKUP_AGE_IDENTITY_FILE configured, plus ALLOW_RESTORE_DATABASE_OVERWRITE=I_UNDERSTAND. The target is destructive. Never restore production PII into an unapproved developer database. A successful script run is a rehearsal, not a guarantee of recovery-point or recovery-time objectives; schedule periodic rehearsals and retain encrypted backups according to the approved policy.
+
+## Capacity/load testing
+
+The k6-load-test.mjs script is an opt-in staged load test for an explicitly approved target. It requires LOAD_TEST_APPROVED=true, defaults to 1,000 virtual users, caps at 10,000, and checks initial thresholds of less than 1% failed requests, p95 below 500 ms, and p99 below 1.5 seconds. These are starting thresholds, not measured HausPro capacity guarantees. Run only in an approved non-production environment with capacity monitoring enabled, and increase MAX_VUS gradually. One million registered accounts is not the same as one million concurrent requests; define expected peak concurrency and read/write mix before capacity sign-off.
+
 ## Manual end-to-end acceptance
 
 Use a dedicated test database and test accounts. Never run destructive acceptance tests against production data.
@@ -73,8 +95,9 @@ Use a dedicated test database and test accounts. Never run destructive acceptanc
 
 ## Known release blockers not solved by the automated checks
 
-- Administrator MFA/step-up authentication is not yet implemented.
-- Paystack refund workflow and payout/transfer reconciliation remain disabled/unimplemented.
-- Distributed locking for scheduled jobs and external error-tracking/alert delivery still need production-grade implementation and operational configuration.
-- Automated database backup/restore rehearsal and mobile-device E2E/deep-link/network-failure suites require environment/device access.
-- No live Paystack credentials or hosted development webhook were available to this code change, so no real sandbox transaction has been claimed as executed.
+- No real Paystack sandbox transaction/refund has been executed from this workspace; credentials and a reachable development webhook are still required.
+- Paystack transfers/payouts, recipient/account verification, and transfer reconciliation remain intentionally disabled.
+- Sentry and operations-webhook integrations are implemented but require production endpoints and a verified external alert-delivery test.
+- Backup/restore and k6 load-test scripts are added but have not been run against real infrastructure.
+- Full mobile-device E2E, deep-link, offline/network-failure, and high-concurrency capacity testing still require an approved environment and device/provider access.
+- No staging or production deployment has been performed. to this code change, so no real sandbox transaction has been claimed as executed.
