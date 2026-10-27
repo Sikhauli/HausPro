@@ -65,6 +65,9 @@ jobs:
       - name: Audit API dependency tree
         working-directory: api
         run: npm audit --audit-level=high
+      - name: Lint API
+        working-directory: api
+        run: npm run lint
       - name: Validate Prisma schema
         working-directory: api
         run: npx prisma validate
@@ -89,6 +92,9 @@ jobs:
       - name: Audit mobile dependency tree
         working-directory: mobile
         run: npm audit --audit-level=high
+      - name: Lint mobile app
+        working-directory: mobile
+        run: npm run lint
       - name: Type-check mobile app
         working-directory: mobile
         run: npm run typecheck
