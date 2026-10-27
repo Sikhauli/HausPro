@@ -4,6 +4,12 @@ on:
   workflow_dispatch:
   schedule:
     - cron: '17 4 1 * *'
+  push:
+    branches:
+      - 'base44/setup-3022c47c'
+    paths:
+      - '.github/workflows/backup-restore-rehearsal.yml'
+      - 'api/scripts/backup-restore-rehearsal.sh'
 
 permissions:
   contents: read

@@ -100,7 +100,7 @@ Use a dedicated test database and test accounts. Never run destructive acceptanc
 
 - No real Paystack sandbox transaction/refund has been executed from this workspace; credentials and a reachable development webhook are still required.
 - No real Paystack sandbox transaction, refund, or transfer has been executed from this workspace; credentials and a reachable development webhook are still required. Live payouts remain hard-disabled.
-- The encrypted backup/restore rehearsal runs monthly in GitHub Actions and can also be started manually. It uses a disposable test database and ephemeral encryption identity; production restore rehearsal still requires an operator-controlled disposable target and protected age identity.
+- The encrypted backup/restore rehearsal is configured to run monthly on the default branch after merge, and runs on this development branch when its workflow or rehearsal script changes. It uses a disposable test database and ephemeral encryption identity; production restore rehearsal still requires an operator-controlled disposable target and protected age identity.
 - Sentry and operations-webhook integrations are implemented but require production endpoints and a verified external alert-delivery test.
 - Backup/restore and k6 load-test scripts are added but have not been run against real infrastructure.
 - Full mobile-device E2E, deep-link, offline/network-failure, and high-concurrency capacity testing still require an approved environment and device/provider access.
