@@ -1,6 +1,6 @@
 import { Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { createHmac, timingSafeEqual } from 'crypto';
+import { createHash, createHmac, timingSafeEqual } from 'crypto';
 
 type PaystackEnvelope<T> = {
   status?: boolean;
@@ -199,6 +199,147 @@ export class PaystackService {
     try {
       const data = await this.request<PaystackTransaction>(`/transaction/verify/${encodeURIComponent(reference)}`);
       return data;
+    } catch (error) {
+      if (error instanceof PaystackReferenceNotFoundError) return null;
+      throw error;
+    }
+  }
+
+  async listSouthAfricanBanks(): Promise<Array<{ name: string; code: string; enabled_for_verification?: boolean }>> {
+    const data = await this.request<Array<{ name?: string; code?: string; enabled_for_verification?: boolean }>>(
+      '/bank?currency=ZAR&perPage=200',
+      { method: 'GET' },
+    );
+    return (Array.isArray(data) ? data : [])
+      .filter((bank) => Boolean(bank.name && bank.code))
+      .map((bank) => ({ name: bank.name!, code: bank.code!, enabled_for_verification: bank.enabled_for_verification }));
+  }
+
+  async validateSouthAfricanAccount(input: {
+    bankCode: string;
+    accountNumber: string;
+    accountName: string;
+    accountType: 'personal' | 'business';
+    documentType: 'identityNumber' | 'passportNumber' | 'businessRegistrationNumber';
+    documentNumber: string;
+  }): Promise<{
+    verified: boolean;
+    accountAcceptsCredits?: boolean;
+    accountHolderMatch?: boolean;
+    accountOpen?: boolean;
+    verificationMessage?: string;
+  }> {
+    if (this.mode === 'mock') throw new ServiceUnavailableException('Paystack account validation is unavailable in mock mode');
+    if (!/^\\d{6,20}$/.test(input.accountNumber) || !/^\\d{3,12}$/.test(input.bankCode)) {
+      throw new ServiceUnavailableException('Valid South African bank and account details are required');
+    }
+    if (!input.accountName.trim() || !input.documentNumber.trim()) {
+      throw new ServiceUnavailableException('Account holder and identity details are required for account validation');
+    }
+    const data = await this.request<{
+      verified?: boolean;
+      accountAcceptsCredits?: boolean;
+      accountHolderMatch?: boolean;
+      accountOpen?: boolean;
+      verificationMessage?: string;
+    }>('/bank/validate', {
+      method: 'POST',
+      body: JSON.stringify({
+        bank_code: input.bankCode,
+        country_code: 'ZA',
+        account_number: input.accountNumber,
+        account_name: input.accountName.trim(),
+        account_type: input.accountType,
+        document_type: input.documentType,
+        document_number: input.documentNumber.trim(),
+      }),
+    });
+    return {
+      verified: data.verified === true && data.accountAcceptsCredits !== false && data.accountOpen !== false && data.accountHolderMatch !== false,
+      accountAcceptsCredits: data.accountAcceptsCredits,
+      accountHolderMatch: data.accountHolderMatch,
+      accountOpen: data.accountOpen,
+      verificationMessage: data.verificationMessage,
+    };
+  }
+
+  async createSouthAfricanTransferRecipient(input: {
+    name: string;
+    accountNumber: string;
+    bankCode: string;
+    description: string;
+  }): Promise<{ recipientCode: string }> {
+    if (this.mode === 'mock') throw new ServiceUnavailableException('Paystack transfer recipients are unavailable in mock mode');
+    if (!input.name.trim() || !/^\\d{6,20}$/.test(input.accountNumber) || !/^\\d{3,12}$/.test(input.bankCode)) {
+      throw new ServiceUnavailableException('Verified South African bank details are required to create a transfer recipient');
+    }
+    const data = await this.request<{ recipient_code?: string }>('/transferrecipient', {
+      method: 'POST',
+      body: JSON.stringify({
+        type: 'basa',
+        name: input.name.trim(),
+        account_number: input.accountNumber,
+        bank_code: input.bankCode,
+        currency: 'ZAR',
+        description: input.description.slice(0, 100),
+      }),
+    });
+    if (!data.recipient_code) throw new ServiceUnavailableException('Paystack did not return a transfer recipient code');
+    return { recipientCode: data.recipient_code };
+  }
+
+  private transferReference(nonce: string): string {
+    // Paystack references must be 16–50 chars and use lowercase letters, digits,
+    // underscores or dashes. Hash the internal nonce to keep it stable and bounded.
+    return `hp_${createHash('sha256').update(nonce).digest('hex').slice(0, 32)}`;
+  }
+
+  async initiateTransfer(input: {
+    nonce: string;
+    amountCents: number;
+    currency: string;
+    recipientCode: string;
+    reason: string;
+  }): Promise<{ providerReference: string; status: string }> {
+    if (this.mode === 'mock') throw new ServiceUnavailableException('Paystack transfers are unavailable in mock mode');
+    if (this.config.get<string>('PAYSTACK_PAYOUTS_ENABLED') !== 'true') {
+      throw new ServiceUnavailableException('Paystack transfers are disabled until payout acceptance tests are approved');
+    }
+    if (this.mode === 'live' && this.config.get<string>('PAYSTACK_LIVE_PAYOUTS_ENABLED') !== 'true') {
+      throw new ServiceUnavailableException('Live Paystack transfers are explicitly disabled');
+    }
+    if (!Number.isSafeInteger(input.amountCents) || input.amountCents < 1 || input.currency.toUpperCase() !== 'ZAR') {
+      throw new ServiceUnavailableException('Paystack transfer amount must be a positive integer in ZAR minor units');
+    }
+    if (!input.recipientCode || input.recipientCode.length > 100) {
+      throw new ServiceUnavailableException('A verified Paystack transfer recipient is required');
+    }
+    const reference = this.transferReference(input.nonce);
+    const data = await this.request<{ reference?: string; status?: string }>('/transfer', {
+      method: 'POST',
+      body: JSON.stringify({
+        source: 'balance',
+        amount: input.amountCents,
+        currency: 'ZAR',
+        recipient: input.recipientCode,
+        reference,
+        reason: input.reason.slice(0, 100),
+      }),
+    });
+    const status = String(data.status || '').toLowerCase();
+    if (data.reference !== reference || !['pending', 'success', 'otp', 'failed', 'reversed'].includes(status)) {
+      throw new ServiceUnavailableException('Paystack returned an incomplete transfer response; reconciliation is required');
+    }
+    return { providerReference: reference, status };
+  }
+
+  async verifyTransfer(reference: string): Promise<{ reference?: string; status?: string; amount?: number; currency?: string } | null> {
+    if (this.mode === 'mock') return null;
+    if (!reference || reference.length > 100) return null;
+    try {
+      return await this.request<{ reference?: string; status?: string; amount?: number; currency?: string }>(
+        `/transfer/verify/${encodeURIComponent(reference)}`,
+      );
     } catch (error) {
       if (error instanceof PaystackReferenceNotFoundError) return null;
       throw error;
